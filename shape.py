@@ -33,9 +33,8 @@ PROFILE_LANDMARKS = [
     ("Nesetupp", 8),
     ("Overleppe midt", 13),
     ("Underleppe midt", 14),
-    ("Hakespiss", 15),
+    ("Hakebunn (nederste punkt pa haka)", 15),
     ("Ytre oyekrok (synlig side)", 3),
-    ("Kjeve under oret (synlig side)", 16),
 ]
 N_PROFILE = len(PROFILE_LANDMARKS)
 FACE_MESH = 2          # hudmeshen i face_high.fmdl (UV 0.1-0.9)
@@ -92,8 +91,14 @@ def model_landmarks(fm: Fmdl, template_pts_px, tex_size=(1024, 1024)) -> np.ndar
     return uv_to_3d(fm, FACE_MESH, uvp)
 
 
-def fit_similarity(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
-    """2D Umeyama: returnerer src transformert til best mulig match med dst."""
+def fit_similarity(src: np.ndarray, dst: np.ndarray, use=None) -> np.ndarray:
+    """2D Umeyama: returnerer src transformert til best mulig match med dst.
+    use = indekser som brukes til tilpasningen (alle punkter transformeres)."""
+    if use is not None:
+        src_all = src
+        src, dst = src[use], dst[use]
+    else:
+        src_all = src
     ms, md = src.mean(0), dst.mean(0)
     s0, d0 = src - ms, dst - md
     U, S, Vt = np.linalg.svd(d0.T @ s0)
@@ -102,7 +107,7 @@ def fit_similarity(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
         D[1, 1] = -1
     R = U @ D @ Vt
     scale = (S * np.diag(D)).sum() / (s0 ** 2).sum()
-    return (scale * (R @ s0.T)).T + md
+    return (scale * (R @ (src_all - ms).T)).T + md
 
 
 def target_landmarks(model_lm: np.ndarray, front_px, side_px=None) -> tuple[np.ndarray, np.ndarray]:
@@ -111,13 +116,17 @@ def target_landmarks(model_lm: np.ndarray, front_px, side_px=None) -> tuple[np.n
     known = np.zeros_like(tgt, dtype=bool)
     # Foto forfra: bildets y gar nedover, modellens y oppover
     f = np.array(front_px, float) * [1, -1]
-    tgt[:, :2] = fit_similarity(f, model_lm[:, :2])
+    # kjevepunktene (16, 17) er vanskelige a plassere likt - de styrer ikke tilpasningen,
+    # og bidrar bare med bredde (x), ikke hoyde
+    core = [i for i in range(len(f)) if i not in (16, 17)]
+    tgt[:, :2] = fit_similarity(f, model_lm[:, :2], use=core)
+    tgt[[16, 17], 1] = model_lm[[16, 17], 1]
     known[:, :2] = True
     if side_px is not None and len(side_px) == N_PROFILE:
         idx = [i for _, i in PROFILE_LANDMARKS]
         s = np.array(side_px, float) * [1, -1]
         # hvilken vei ser personen? nesetupp vs kjeve
-        if s[2, 0] < s[7, 0]:
+        if s[2, 0] < s[6, 0]:  # nesetuppen skal vaere foran oyekroken
             s[:, 0] *= -1
         zy_model = model_lm[idx][:, [2, 1]]
         zy = fit_similarity(s, zy_model)
@@ -127,6 +136,8 @@ def target_landmarks(model_lm: np.ndarray, front_px, side_px=None) -> tuple[np.n
         # punkter uten profilinfo: z-forskyvning interpoleres fra naboer
         dz = tgt[idx, 2] - model_lm[idx, 2]
         for i in range(len(tgt)):
+            if i in (16, 17):
+                continue  # kjeven: dybde kan ikke males sikkert, behold modellens
             if not known[i, 2]:
                 xy = model_lm[i, :2].copy()
                 xy[0] = -abs(xy[0])  # speil til synlig side (symmetri)
@@ -328,9 +339,7 @@ def check_side_points(pts) -> list[str]:
     for a, b in zip(order, order[1:]):
         if not p[a, 1] < p[b, 1]:
             warn.append(f"Profil: punkt {a + 1} skal vaere over punkt {b + 1}.")
-    facing = np.sign(p[2, 0] - p[7, 0])
+    facing = np.sign(p[2, 0] - p[6, 0])
     if facing == 0 or np.sign(p[2, 0] - p[1, 0]) != facing:
         warn.append("Profil: nesetuppen skal stikke lengst frem (punkt 3).")
-    if np.sign(p[2, 0] - p[6, 0]) != facing:
-        warn.append("Profil: ytre oyekrok (punkt 7) skal vaere bak nesetuppen.")
     return warn

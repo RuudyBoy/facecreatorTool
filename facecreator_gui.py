@@ -384,12 +384,28 @@ class App:
         if not p:
             return
         pr = fc.Project.load(p)
-        if pr.photo_path and Path(pr.photo_path).exists():
-            self.load_photo(pr.photo_path)
-        if pr.side_path and Path(pr.side_path).exists():
-            self.load_side(pr.side_path)
-        if pr.template_path and Path(pr.template_path).exists():
-            self.load_template(pr.template_path)
+        proj_dir = Path(p).parent
+
+        def find(path, what, types):
+            """Finn fila: lagret sti, samme mappe som prosjektet, ellers spor brukeren."""
+            if not path:
+                return None
+            for cand in (Path(path), proj_dir / Path(path).name):
+                if cand.exists():
+                    return str(cand)
+            messagebox.showinfo("Finn fil", f"Finner ikke {what} ({Path(path).name}). Velg fila.")
+            return filedialog.askopenfilename(title=f"Finn {what}", filetypes=types) or None
+
+        imgs = [("Bilder", "*.jpg *.jpeg *.png *.bmp *.webp")]
+        path = find(pr.photo_path, "bildet forfra", imgs)
+        if path:
+            self.load_photo(path)
+        path = find(pr.side_path, "profilbildet", imgs)
+        if path:
+            self.load_side(path)
+        path = find(pr.template_path, "template (face_bsm_alp.dds)", [("Tekstur", "*.dds *.png")])
+        if path:
+            self.load_template(path)
         for panel, rot in ((self.photo, pr.photo_rotation), (self.side, pr.side_rotation)):
             if panel.img is not None and rot:
                 panel.rotate(rot)

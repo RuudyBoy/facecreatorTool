@@ -40,7 +40,7 @@ LANDMARKS = [
     "Hoyre munnvik",
     "Overleppe midt",
     "Underleppe midt",
-    "Hakespiss",
+    "Hakebunn (nederste punkt pa haka)",
     "Venstre kjeve (under ore)",
     "Hoyre kjeve (under ore)",
     "Venstre oye - overlokk midt (kanten mot oyet)",
@@ -292,6 +292,30 @@ def pad_template_points(pts):
     return pts
 
 
+def augment_points(pts) -> np.ndarray:
+    """Legger til avledede punkter (samme regel i foto og template):
+    - ekstra punkter langs oyelokkene, sa oyekurven folges (ikke rette streker)
+    - en ytre ring litt utenfor ansiktet, sa kinn og panne ogsa dekkes"""
+    p = np.array(pts, float)
+    extra = []
+    if len(p) >= 22:
+        for outer, inner, up, low in ((3, 4, 18, 19), (6, 5, 20, 21)):
+            a, b = p[outer], p[inner]
+            mid = (a + b) / 2
+            for lid in (up, low):
+                off = p[lid] - mid
+                for t in (0.25, 0.75):
+                    extra.append(a + (b - a) * t + off * 4 * t * (1 - t))
+    c = p[[3, 4, 5, 6, 8, 13, 14]].mean(0)
+    ring = [(p[0], 1.0), (p[1], 1.12), (p[2], 1.12), (p[16], 1.1), (p[17], 1.1), (p[15], 1.04),
+            ((p[1] + p[16]) / 2, 1.12), ((p[2] + p[17]) / 2, 1.12),
+            ((p[16] + p[15]) / 2, 1.08), ((p[17] + p[15]) / 2, 1.08),
+            ((p[0] + p[1]) / 2, 1.06), ((p[0] + p[2]) / 2, 1.06)]
+    for q, k in ring:
+        extra.append(c + (q - c) * k)
+    return np.vstack([p, np.array(extra)]) if extra else p
+
+
 def load_rgba(path: str) -> Image.Image:
     return Image.open(path).convert("RGBA")
 
@@ -306,7 +330,7 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
     t_rgb, t_a = tmpl[..., :3], tmpl[..., 3]
     ph = np.asarray(photo.convert("RGB"), dtype=np.float32) / 255.0
 
-    warped, cover = warp_piecewise(ph, np.array(photo_pts, float), np.array(template_pts, float), (tw, th))
+    warped, cover = warp_piecewise(ph, augment_points(photo_pts), augment_points(template_pts), (tw, th))
     warped = adjust(warped, s.brightness, s.contrast, s.saturation)
     mask = soft_mask(cover, s.shrink, s.feather) * s.blend
 

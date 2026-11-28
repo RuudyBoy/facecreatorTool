@@ -1,4 +1,4 @@
-# Facecreator for Football Life 27 – versjon 0.3
+# Facecreator for Football Life 27 – versjon 0.4
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
@@ -14,8 +14,9 @@ Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer treng
 ## Slik lager du et ansikt
 1. **Foto forfra**: klikk de 22 punktene. Teksten øverst sier hvilket som er neste, og en **gul ring i templaten** viser hvor punktet sitter på spillets tekstur.
    - **Musehjul** = zoom, **høyre knapp + dra** = flytt bildet, **høyreklikk** = angre. Knappene + / − / Hele / Angre under bildet gjør det samme.
+   - Punkt 16 er **hakebunnen** (nederste punkt på haka), både forfra og fra siden.
    - Øyelokk-punktene (19–22) settes på **kanten av øyelokket mot øyet**, midt på. De sørger for at øynene på teksturen treffer øynene i modellen.
-2. **Foto fra siden**: klikk 8 punkter (panne, neserot, nesetupp, overleppe, underleppe, hake, ytre øyekrok, kjeve under øret). Det spiller ingen rolle om personen ser mot høyre eller venstre.
+2. **Foto fra siden**: klikk 7 punkter (panne ved hårfestet, neserot, nesetupp, overleppe, underleppe, hakebunn, ytre øyekrok). Det spiller ingen rolle om personen ser mot høyre eller venstre.
 3. **Template**: velg `face_bsm_alp.dds` i mappen til en eksisterende spiller med lignende hode, f.eks.
    `...\face\real\14083\sourceimages\#windx11\face_bsm_alp.dds`.
    Punktene i teksturen fylles inn automatisk (standard PES21-layout). Juster dem om nødvendig.
