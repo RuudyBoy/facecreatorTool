@@ -48,6 +48,9 @@ Du trenger MediaPipe (installeres av `start.bat`) og en mal fra en face-mappe. P
 
 Hvis malen har skjegg som egen 3D-del, prøver **Fjern skjegg fra mal** også å skjule den.
 
+## Test mange maler (feilsøking)
+Dobbeltklikk `test_maler.bat` og velg prosjektfila di. Den kjører 40 tilfeldige maler fra mappene dine gjennom hele programmet (uten å lagre noe) og skriver `maltest_rapport.txt` med OK/ADVARSEL/FEIL for hver mal. Rapporten inneholder ingen bilder, bare mal-ID-er og feilmeldinger.
+
 ## Finn beste mal (nytt i 0.6)
 Ansiktet blir alltid litt likt templaten det bygges på. Derfor kan programmet velge den malen som passer best til bildene dine:
 1. Sett punktene forfra (og gjerne fra siden) først.
