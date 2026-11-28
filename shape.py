@@ -53,6 +53,50 @@ def face_mesh(fm) -> int:
     return idx
 
 
+def skin_meshes(fm) -> list[int]:
+    """Alle synlige mesher som bruker face_bsm_alp (huden kan vaere delt i flere mesher)."""
+    out = []
+    for m in fm.meshes:
+        if m.pos_offset is None or m.vertex_count < 10 or fm.uvs(m) is None:
+            continue
+        try:
+            tex = fm.mesh_textures(m).get("Base_Tex_SRGB", "")
+        except Exception:  # noqa: BLE001
+            tex = ""
+        if tex.lower().startswith("face_bsm") and len(np.unique(fm.positions(m).round(4), axis=0)) > 1:
+            out.append(m.index)
+    main = face_mesh(fm)
+    return out if main in out else [main] + out
+
+
+def skin_geometry(fm):
+    """(posisjoner, uv, trekanter, mesh-nr per verteks) for alle hudmeshene samlet."""
+    Ps, UVs, Fs, ids = [], [], [], []
+    o = 0
+    for i in skin_meshes(fm):
+        m = fm.meshes[i]
+        P = fm.positions(m)
+        Ps.append(P); UVs.append(fm.uvs(m)); Fs.append(fm.faces(m) + o); ids.append(np.full(len(P), i))
+        o += len(P)
+    return np.vstack(Ps), np.vstack(UVs), np.vstack(Fs), np.concatenate(ids)
+
+
+def vertex_normals(P, F, ids=None):
+    """Verteksnormaler som peker utover (snus per mesh hvis vindingen er motsatt)."""
+    n = np.zeros_like(P)
+    fn = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+    for k in range(3):
+        np.add.at(n, F[:, k], fn)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    groups = [np.ones(len(P), bool)] if ids is None else [ids == i for i in np.unique(ids)]
+    c = P.mean(0)
+    for g in groups:
+        # utover = bort fra hodets sentrum
+        if ((P[g] - c) * n[g]).sum() < 0:
+            n[g] = -n[g]
+    return n
+
+
 def rigid_meshes(fm) -> set:
     """Sma mesher rundt oynene (oyeepler/oyelinjer) flyttes stivt."""
     skin = face_mesh(fm)
@@ -118,8 +162,11 @@ def sculpt_disp(n_landmarks: int, sculpt: dict | None) -> np.ndarray:
 # ---------------------------------------------------------------------------
 def uv_to_3d(fm: Fmdl, mesh_index: int, uv_pts: np.ndarray) -> np.ndarray:
     """Slar opp UV-punkter (0..1, v nedover som i bildet) i meshens trekanter."""
-    m = fm.meshes[mesh_index]
-    pos, uv, faces = fm.positions(m), fm.uvs(m), fm.faces(m)
+    if mesh_index is None:
+        pos, uv, faces, _ = skin_geometry(fm)
+    else:
+        m = fm.meshes[mesh_index]
+        pos, uv, faces = fm.positions(m), fm.uvs(m), fm.faces(m)
     out = []
     for q in uv_pts:
         a, b, c = uv[faces[:, 0]], uv[faces[:, 1]], uv[faces[:, 2]]
@@ -146,7 +193,7 @@ SHAPE_LANDMARKS = 18  # oyelokk-punktene (18-21) brukes bare til teksturen
 
 def model_landmarks(fm: Fmdl, template_pts_px, tex_size=(1024, 1024)) -> np.ndarray:
     uvp = np.array(template_pts_px, float)[:SHAPE_LANDMARKS] / np.array(tex_size, float)
-    return uv_to_3d(fm, face_mesh(fm), uvp)
+    return uv_to_3d(fm, None, uvp)
 
 
 def eye_balance(fm: Fmdl, template_pts) -> float:

@@ -191,7 +191,7 @@ def rank(cands: list[Candidate], front_pts, side_pts=None, photo_skin=None,
             c.skin_err = 0.0
         c.score = c.shape_err + skin_weight * c.skin_err * 0.1
         if c.eye_balance > EYE_LIMIT:
-            c.score += 1.0  # skjeve oyne i modellen: sorter bakerst
+            c.score += 0.02  # skjeve oyne i modellen: litt lavere, men vises fortsatt
     return sorted(cands, key=lambda c: c.score)
 
 

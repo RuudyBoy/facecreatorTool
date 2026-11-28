@@ -38,10 +38,10 @@ NOSE_TIP, CHIN, NASION = 4, 152, 168
 # ---------------------------------------------------------------------------
 # 1. punkter pa modellen
 def _render_front(fm: Fmdl, tex: np.ndarray, size=800):
-    m = fm.meshes[shape.face_mesh(fm)]
-    P, UV, F = fm.positions(m), fm.uvs(m), fm.faces(m)
-    c = P.mean(0)
-    sc = size * 0.8 / (P[:, 1].max() - P[:, 1].min())
+    P, UV, F, _ = shape.skin_geometry(fm)
+    main = fm.positions(fm.meshes[shape.face_mesh(fm)])   # innramming etter selve ansiktet
+    c = main.mean(0)
+    sc = size * 0.8 / (main[:, 1].max() - main[:, 1].min())
     xy = np.stack([(P[:, 0] - c[0]) * sc + size / 2, size / 2 - (P[:, 1] - c[1]) * sc], 1)
     att, _, cov = render3d.rasterize(xy, P[:, 2], F, np.hstack([UV, P]).astype(np.float32), (size, size))
     th, tw = tex.shape[:2]
@@ -209,8 +209,7 @@ class Fit:
     def project_texture(self, photo: Image.Image, tex_size, template_pts=None, hairline_px=None):
         """Returnerer (foto lagt pa UV-kartet HxWx3, dekning HxW 0..1)."""
         fm = self.fm
-        m = fm.meshes[shape.face_mesh(fm)]
-        P0, UV, F = fm.positions(m), fm.uvs(m), fm.faces(m)
+        P0, UV, F, ids = shape.skin_geometry(fm)
         P1 = P0 + self.field(P0)
         sc, R, t = self.photo_to_model
         Rinv = R.T
@@ -225,13 +224,7 @@ class Fit:
         res_field = shape.RBF(self.L[stable], res[stable], 0.012, reg=1e-3)
 
         # normaler pa det nye hodet (for synlighet)
-        n = np.zeros_like(P1)
-        fn = np.cross(P1[F[:, 1]] - P1[F[:, 0]], P1[F[:, 2]] - P1[F[:, 0]])
-        for k in range(3):
-            np.add.at(n, F[:, k], fn)
-        n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
-        if np.median(n[:, 2]) < 0:
-            n = -n
+        n = shape.vertex_normals(P1, F, ids)
         W, H = tex_size
         uvpx = UV * [W - 1, H - 1]
         # alt regnes per verteks og interpoleres over trekantene (raskt)
@@ -309,10 +302,17 @@ def beard_meshes(fm: Fmdl, ref: dict, skip=None) -> list[int]:
     nose_y, chin, face_z = ref["nose_y"], ref["chin"], ref["face_z"]
     if skip is None:
         skip = {shape.face_mesh(fm), *shape.rigid_meshes(fm)}
+    skip = set(skip) | set(shape.skin_meshes(fm))  # hud skal aldri skjules
     out = []
     for m in fm.meshes:
         if m.index in skip or m.vertex_count < 10 or m.pos_offset is None:
             continue
+        try:
+            tex = fm.mesh_textures(m).get("Base_Tex_SRGB", "").lower()
+        except Exception:  # noqa: BLE001
+            tex = ""
+        if not any(k in tex for k in ("hair", "beard", "mustache", "skjegg")):
+            continue  # bare har-/skjeggteksturer kan vaere skjegg (ikke hud, tenner, oyne)
         p = fm.positions(m)
         if len(np.unique(p.round(4), axis=0)) <= 1:
             continue
@@ -355,16 +355,9 @@ def preview_render(fit: Fit, texture: Image.Image, size=440) -> Image.Image:
     th, tw = T.shape[:2]
     out = Image.new("RGB", (size, size), (45, 45, 45))
     half = size // 2
-    m = fm.meshes[shape.face_mesh(fm)]
-    P0, UV, F = fm.positions(m), fm.uvs(m), fm.faces(m)
+    P0, UV, F, ids = shape.skin_geometry(fm)
     P = P0 + fit.field(P0)
-    n = np.zeros_like(P)
-    fn = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
-    for k in range(3):
-        np.add.at(n, F[:, k], fn)
-    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
-    if np.median(n[:, 2]) < 0:
-        n = -n
+    n = shape.vertex_normals(P, F, ids)
     c = np.array([0.0, P[:, 1].mean(), P[:, 2].mean()])
     sc = half * 0.95 / (P[:, 1].max() - P[:, 1].min())
     for i, yaw in enumerate((0, 35)):

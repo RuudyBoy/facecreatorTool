@@ -799,21 +799,26 @@ class App:
                 w.after(200, poll)
 
         def show(ranked):
+            state["ranked"] = ranked
             for c in res.winfo_children():
                 c.destroy()
             w._thumbs.clear()
             if not ranked:
                 status.set("Fant ingen face-mapper (<ID>\\#Win\\face.fpk + sourceimages\\#windx11\\face_bsm_alp).")
                 return
-            status.set(f"Fant {len(ranked)} maler. Beste treff forst (lavere tall = likere). Klikk for a bruke.")
-            for i, c in enumerate(ranked[:8]):
+            q = id_var.get().strip()
+            items = [(i, c) for i, c in enumerate(ranked) if q in Path(c.player_dir).name] if q else \
+                list(enumerate(ranked))
+            status.set(f"Fant {len(ranked)} maler" + (f", {len(items)} med '{q}'" if q else "")
+                       + ". Beste treff forst (lavere tall = likere). Klikk for a bruke.")
+            for k, (i, c) in enumerate(items[:12]):
                 try:
                     im = ImageTk.PhotoImage(templates.thumbnail(c))
                 except Exception:  # noqa: BLE001
                     continue
                 w._thumbs.append(im)
                 f = ttk.Frame(res)
-                f.grid(row=i // 4, column=i % 4, padx=4, pady=4)
+                f.grid(row=k // 6, column=k % 6, padx=4, pady=4)
                 b = tk.Button(f, image=im, command=lambda c=c: choose(c))
                 b.pack()
                 ttk.Label(f, text=f"{i + 1}. {Path(c.player_dir).name}").pack()
@@ -837,6 +842,13 @@ class App:
             poll()
 
         ttk.Button(bar, text="Sok", command=start).pack(side=tk.LEFT, padx=12)
+        id_var = tk.StringVar()
+        ttk.Label(bar, text="Finn ID:").pack(side=tk.LEFT)
+        e = ttk.Entry(bar, textvariable=id_var, width=10)
+        e.pack(side=tk.LEFT, padx=2)
+        e.bind("<Return>", lambda _e: show(state["ranked"]) if "ranked" in state else None)
+        ttk.Button(bar, text="Vis", command=lambda: show(state["ranked"]) if "ranked" in state else None).pack(
+            side=tk.LEFT)
 
     def save_own_template(self):
         if fc.template_player_dir(self.template_path) is None:
