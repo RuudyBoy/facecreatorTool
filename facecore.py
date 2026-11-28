@@ -238,6 +238,30 @@ def neutralize(rgb: np.ndarray, alpha: np.ndarray, amount: float) -> np.ndarray:
     return rgb * (1 - k) + flat * k
 
 
+def remove_beard(rgb: np.ndarray, alpha: np.ndarray, template_pts, amount: float):
+    """Fjerner skjegg/bart fra malen. Spillet farger alfa-omradet (har-masken) med
+    harfargen, sa skjegg i malens alfa blir synlig selv om fotoet dekker huden.
+    Alt under oyelinja tas bort (brynene og haret over ligger hoyere)."""
+    p = np.asarray(template_pts, dtype=np.float32)
+    h = rgb.shape[0]
+    eye_y = p[3:7, 1].mean()
+    mouth_y = p[13, 1]
+    d = max(mouth_y - eye_y, h * 0.05)
+    y = np.arange(h, dtype=np.float32)[:, None]
+    t = np.clip((y - (eye_y + 0.30 * d)) / (0.30 * d), 0, 1)
+    # bare mellom kjevepunktene (16, 17), sa haret bak orene/i nakken beholdes
+    x = np.arange(rgb.shape[1], dtype=np.float32)[None, :]
+    xl, xr = min(p[16, 0], p[17, 0]), max(p[16, 0], p[17, 0])
+    u = np.clip(1 - np.maximum(xl - x, x - xr) / (0.3 * d), 0, 1)
+    zone = (t * t * (3 - 2 * t)) * (u * u * (3 - 2 * u))
+    r = np.clip(alpha * zone * amount, 0, 1)
+    w = np.clip((1.0 - alpha) * (1.0 - 0.9 * zone) + 1e-4, 0, 1)
+    skin = _blur(rgb * w[..., None], h / 20) / (_blur(w, h / 20)[..., None] + 1e-6)
+    fine = rgb - _blur(rgb, max(2.0, h / 400))
+    skin = np.clip(skin + fine * 0.5, 0, 1)
+    return rgb * (1 - r[..., None]) + skin * r[..., None], alpha * (1 - r)
+
+
 def adjust(img: np.ndarray, brightness=0.0, contrast=1.0, saturation=1.0) -> np.ndarray:
     ycc = _to_lab_like(img)
     ycc[..., 0] = (ycc[..., 0] - 0.5) * contrast + 0.5 + brightness
@@ -261,6 +285,7 @@ class Settings:
     keep_template_alpha: bool = True
     edge_fix: float = 0.8        # 0..1 jevner ut fargeovergangen mot kanten
     neutralize: float = 0.5      # 0..1 fjerner malens egne rynker/folder/skygger utenfor fotoet
+    remove_beard: float = 1.0    # 0..1 fjerner malens skjegg/bart (alfa + farge) under oyelinja
 
 
 @dataclass
@@ -344,6 +369,8 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
     tw, th = template.size
     tmpl = np.asarray(template, dtype=np.float32) / 255.0
     t_rgb, t_a = tmpl[..., :3], tmpl[..., 3]
+    if s.remove_beard > 0:
+        t_rgb, t_a = remove_beard(t_rgb, t_a, template_pts, s.remove_beard)
     ph = np.asarray(photo.convert("RGB"), dtype=np.float32) / 255.0
 
     warped, cover = warp_piecewise(ph, augment_points(photo_pts), augment_points(template_pts), (tw, th))

@@ -43,6 +43,8 @@ Ansiktet blir alltid litt likt templaten det bygges på. Derfor kan programmet v
 
 **Nøytraliser mal** (under Tekstur) visker ut malens egne rynker, folder og skygger utenfor fotoet, slik at det gamle ansiktet ikke skinner gjennom. 0,5 er standard. Høyt gir et glattere, men litt flatere ansikt.
 
+**Fjern skjegg fra mal** (under Tekstur, standard på) fjerner skjegg og bart fra malen, både fargen og hår-masken i alfakanalen. Spillet farger hår-masken med hårfargen, så uten dette kan malens skjegg dukke opp selv om du er glattbarbert. Sett den til 0 hvis du vil beholde malens skjegg.
+
 **Lagre som egen mal**: når du har laget et hode du er fornøyd med (form + sculpt), lagres det som en ny mal i `templates\<navn>`. Den blir med i «Finn beste mal» og kan brukes som utgangspunkt for nye ansikter. Slik kan du bygge opp ditt eget bibliotek, f.eks. «smalt ansikt», «bred kjeve», «lang nese».
 
 ## Sculpt

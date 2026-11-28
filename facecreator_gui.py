@@ -251,7 +251,7 @@ class App:
                    ("shrink", "Krymp maske", 0, 40, 6), ("color_amount", "Fargematch", 0, 1, 0.85),
                    ("brightness", "Lysstyrke", -0.3, 0.3, 0.0), ("contrast", "Kontrast", 0.5, 1.5, 1.0),
                    ("saturation", "Metning", 0, 2, 1.0), ("edge_fix", "Kant-utjevning", 0, 1, 0.8),
-                   ("neutralize", "Noytraliser mal", 0, 1, 0.5)]
+                   ("neutralize", "Noytraliser mal", 0, 1, 0.5), ("remove_beard", "Fjern skjegg fra mal", 0, 1, 1.0)]
         for i, (key, label, lo, hi, val) in enumerate(sliders):
             v = tk.DoubleVar(value=val)
             self.vars[key] = v
@@ -334,7 +334,8 @@ class App:
         return fc.Settings(blend=v["blend"], feather=int(v["feather"]), shrink=int(v["shrink"]),
                            color_mode=self.color_mode.get(), color_amount=v["color_amount"],
                            brightness=v["brightness"], contrast=v["contrast"], saturation=v["saturation"],
-                           edge_fix=v["edge_fix"], neutralize=v["neutralize"])
+                           edge_fix=v["edge_fix"], neutralize=v["neutralize"],
+                           remove_beard=v["remove_beard"])
 
     def shape_settings(self) -> shape.ShapeSettings:
         return shape.ShapeSettings(strength=self.shape_strength.get(), radius=self.shape_radius.get(),
