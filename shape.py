@@ -121,6 +121,30 @@ def model_landmarks(fm: Fmdl, template_pts_px, tex_size=(1024, 1024)) -> np.ndar
     return uv_to_3d(fm, FACE_MESH, uvp)
 
 
+def eye_balance(fm: Fmdl, template_pts) -> float:
+    """Hvor ulikt oyeomradene er bygd (1.0 = likt). Noen modder har ett oye "malt" pa
+    huden (trekanter over oyet) og et hull for det andre - det gir et skjevt oye i spillet.
+    Maler andel av et rutenett over hver oyeapning som dekkes av hudtrekanter."""
+    import render3d
+    lm = model_landmarks(fm, template_pts)
+    m = fm.meshes[FACE_MESH]
+    P, F = fm.positions(m), fm.faces(m)
+    fracs = []
+    for a, b in ((3, 4), (5, 6)):
+        c = (lm[a] + lm[b]) / 2
+        w = abs(lm[a, 0] - lm[b, 0])
+        x0, y0 = c[0] - 0.4 * w, c[1] + 0.2 * w
+        S = 40
+        sc = S / (0.8 * w)
+        xy = np.stack([(P[:, 0] - x0) * sc, (y0 - P[:, 1]) * sc], 1)
+        keep = (P[F][:, :, 2].mean(1) > c[2] - 0.015)
+        _, _, cov = render3d.rasterize(xy, P[:, 2], F[keep], np.zeros((len(P), 1), np.float32),
+                                       (S, int(0.4 * w * sc)))
+        fracs.append(cov.mean())
+    # normal modell: begge ca. like (hull der oyeeplet er). 14083: 1.0 mot 0.63
+    return float(1.0 + 5.0 * abs(fracs[0] - fracs[1]))
+
+
 def fit_similarity(src: np.ndarray, dst: np.ndarray, use=None) -> np.ndarray:
     """2D Umeyama: returnerer src transformert til best mulig match med dst.
     use = indekser som brukes til tilpasningen (alle punkter transformeres)."""

@@ -361,6 +361,44 @@ def load_rgba(path: str) -> Image.Image:
     return Image.open(path).convert("RGBA")
 
 
+def fill_holes(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Fyller piksler uten data (utenfor modellens trekanter) med naboenes farge."""
+    out = img.copy()
+    v = valid.astype(np.float32)
+    h = img.shape[0]
+    filled = valid.copy()
+    for r in (h / 256, h / 64, h / 16, h / 4):
+        num = _blur(img * v[..., None], r)
+        den = _blur(v, r)[..., None]
+        ok = (den[..., 0] > 0.05) & ~filled
+        out[ok] = (num / np.maximum(den, 1e-6))[ok]
+        filled |= ok
+    return out
+
+
+def skin_tone_spread(photo: np.ndarray, base: np.ndarray, mask: np.ndarray, amount: float) -> np.ndarray:
+    """Lavfrekvent forskjell (foto - mal) inne i fotoomradet, utvidet jevnt til hele hodet."""
+    h = photo.shape[0]
+    w = (np.clip(mask, 0, 1) > 0.6).astype(np.float32)
+    if w.sum() < 100:
+        return np.zeros_like(base)
+    d = photo - base
+    out = np.zeros_like(base)
+    acc = np.zeros(base.shape[:2], np.float32)
+    # flere skalaer: naer fotoet folger korreksjonen lokalt, langt unna blir den et snitt
+    for r, wt in ((h / 16, 1.0), (h / 6, 1.0), (h / 2, 1.0)):
+        num = _blur(d * w[..., None], r)
+        den = _blur(w, r)[..., None]
+        conf = np.clip(den / 0.25, 0, 1)
+        out += (num / np.maximum(den, 1e-4)) * conf * wt
+        acc += conf[..., 0] * wt
+    out /= np.maximum(acc, 1e-4)[..., None]
+    gmean = (d * w[..., None]).sum((0, 1)) / w.sum()
+    far = np.clip(1 - acc / 1.0, 0, 1)[..., None]
+    out = out * (1 - far) + gmean * far
+    return out * amount * (1 - mask[..., None])
+
+
 def dense_mask(cover: np.ndarray, feather_px: int) -> np.ndarray:
     """Maske for presis modus: tetter sma hull (innsiden av leppene, neseborene),
     og myker opp kanten litt."""
@@ -389,6 +427,7 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
 
     if projected is not None:
         warped, cover = projected
+        warped = fill_holes(warped, warped.sum(-1) > 1e-6)
         warped = adjust(warped, s.brightness, s.contrast, s.saturation)
         mask = dense_mask(cover, s.feather) * s.blend
         cover = (mask > 0.02).astype(np.float32)
@@ -406,6 +445,10 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
         # farg bare huden, la haret beholde sin farge
         skin = 1.0 - t_a[..., None]
         base = color_transfer(t_rgb, warped, cover, cover, s.color_amount) * skin + t_rgb * (1 - skin)
+        # hudtonen i fotoet (lav frekvens) spres utover hals, orer og bakhode,
+        # slik at overgangen mellom foto og mal forsvinner
+        base = base + skin_tone_spread(warped, base, mask, s.color_amount) * skin
+        base = np.clip(base, 0, 1)
 
     if s.neutralize > 0:
         base = neutralize(base, t_a, s.neutralize)

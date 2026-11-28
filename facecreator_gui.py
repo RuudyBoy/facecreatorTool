@@ -378,11 +378,29 @@ class App:
             if not self.tmpl.pts and self.template_img.size == (1024, 1024) and default.exists():
                 self.tmpl.pts = fc.load_template_points(default)
             self.tmpl.set_image(self.template_img)
+            self.check_template_eyes(path)
             if fc.template_player_dir(path) is None:
                 messagebox.showwarning("Merk", "Templaten ligger ikke i en vanlig face-mappe "
                                        "(<ID>\\sourceimages\\#windx11\\). Da kan bare teksturen eksporteres, "
                                        "ikke hodeform.")
             self.update_hint()
+
+    def check_template_eyes(self, path):
+        pdir = fc.template_player_dir(path)
+        if pdir is None or not (pdir / "#Win" / "face.fpk").exists():
+            return
+        try:
+            import fmdl
+            fm = fmdl.Fmdl(fmdl.fpk_read(pdir / "#Win" / "face.fpk", "face_high.fmdl"))
+            pts = self.tmpl.pts if len(self.tmpl.pts) >= 18 else shape.load_template_pts()
+            eb = shape.eye_balance(fm, pts)
+        except Exception:  # noqa: BLE001
+            return
+        if eb > templates.EYE_LIMIT:
+            messagebox.showwarning("Ujevne oyne i malen",
+                                   "3D-modellen i denne malen har ulikt oye pa hver side (ett oye er malt pa "
+                                   "huden, det andre er et hull). Da blir ett oye skjevt i spillet.\n\n"
+                                   "Velg gjerne en annen mal (Finn beste mal... markerer slike).")
 
     def show_template(self):
         if self.template_img is not None:
@@ -780,6 +798,8 @@ class App:
                 ttk.Label(f, text=f"{i + 1}. {Path(c.player_dir).name}").pack()
                 ttk.Label(f, text=f"form {c.shape_err:.3f}  hud {c.skin_err:.2f}",
                           font=("Arial", 8)).pack()
+                if c.eye_balance > templates.EYE_LIMIT:
+                    ttk.Label(f, text="ujevne oyne - unnga", foreground="red", font=("Arial", 8)).pack()
 
         def choose(c):
             self.load_template(c.tex_path)

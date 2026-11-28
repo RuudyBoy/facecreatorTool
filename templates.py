@@ -28,7 +28,8 @@ from ftex import ftex_mip_image
 APP_DIR = Path(__file__).parent
 INDEX_PATH = APP_DIR / "templates_index.json"
 OWN_TEMPLATES = APP_DIR / "templates"
-INDEX_VERSION = 1
+INDEX_VERSION = 2
+EYE_LIMIT = 1.8   # over dette: ujevne oyne i modellen
 
 
 @dataclass
@@ -37,6 +38,7 @@ class Candidate:
     tex_path: str          # face_bsm_alp.ftex/.dds
     landmarks: list        # 18 x 3 (meter)
     skin: list             # RGB
+    eye_balance: float = 1.0
     score: float = 0.0
     shape_err: float = 0.0
     skin_err: float = 0.0
@@ -90,11 +92,12 @@ def analyse(player: Path, template_pts) -> Candidate | None:
         if len(fm.meshes) <= shape.FACE_MESH:
             return None
         lm = shape.model_landmarks(fm, template_pts)
+        eb = shape.eye_balance(fm, template_pts)
         tex = _tex_path(player)
         skin = _skin_color(_small_texture(tex), template_pts)
     except Exception:  # noqa: BLE001 - odelagte/ukjente filer hoppes over
         return None
-    return Candidate(str(player), str(tex), lm.round(5).tolist(), skin)
+    return Candidate(str(player), str(tex), lm.round(5).tolist(), skin, eye_balance=round(eb, 2))
 
 
 def load_index() -> dict:
@@ -132,12 +135,13 @@ def scan(roots, template_pts=None, progress=None) -> list[Candidate]:
             continue
         it = items.get(key)
         if it and abs(it.get("mtime", 0) - mtime) < 1e-3:
-            c = Candidate(key, it["tex"], it["lm"], it["skin"])
+            c = Candidate(key, it["tex"], it["lm"], it["skin"], eye_balance=it.get("eyes", 1.0))
         else:
             c = analyse(player, template_pts)
             if c is None:
                 continue
-            items[key] = {"mtime": mtime, "tex": c.tex_path, "lm": c.landmarks, "skin": c.skin}
+            items[key] = {"mtime": mtime, "tex": c.tex_path, "lm": c.landmarks, "skin": c.skin,
+                          "eyes": c.eye_balance}
         out.append(c)
         if progress and (i % 10 == 0 or i == len(dirs) - 1):
             progress(i + 1, len(dirs))
@@ -188,6 +192,8 @@ def rank(cands: list[Candidate], front_pts, side_pts=None, photo_skin=None,
         else:
             c.skin_err = 0.0
         c.score = c.shape_err + skin_weight * c.skin_err * 0.1
+        if c.eye_balance > EYE_LIMIT:
+            c.score += 1.0  # skjeve oyne i modellen: sorter bakerst
     return sorted(cands, key=lambda c: c.score)
 
 
