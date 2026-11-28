@@ -12,7 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 import facecore as fc
 import shape
@@ -20,15 +20,32 @@ import shape
 VIEW = 440  # storrelse pa hvert lerret i piksler
 
 
+def open_photo(path) -> Image.Image:
+    """Apner foto og retter opp rotasjon fra mobilkamera (EXIF)."""
+    img = Image.open(path)
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:  # noqa: BLE001
+        pass
+    return img.convert("RGB")
+
+
 class Panel:
     """Et lerret som viser et bilde og lar deg klikke/dra landemerker."""
 
-    def __init__(self, app, parent, title, color, names):
+    def __init__(self, app, parent, title, color, names, rotatable=False):
         self.app, self.color, self.names = app, color, names
         frame = ttk.LabelFrame(parent, text=title)
         frame.pack(side=tk.LEFT, padx=4, pady=4)
         self.canvas = tk.Canvas(frame, width=VIEW, height=VIEW, bg="#222")
         self.canvas.pack()
+        self.rotation = 0  # antall kvart-omdreininger mot klokka
+        if rotatable:
+            bar = ttk.Frame(frame)
+            bar.pack(fill=tk.X)
+            ttk.Button(bar, text="Roter venstre", command=lambda: self.rotate(1)).pack(side=tk.LEFT, padx=2)
+            ttk.Button(bar, text="Roter hoyre", command=lambda: self.rotate(-1)).pack(side=tk.LEFT, padx=2)
+            ttk.Label(bar, text="(nullstiller punktene)").pack(side=tk.LEFT, padx=4)
         self.img: Image.Image | None = None
         self.scale = 1.0
         self.pts: list[list[float]] = []
@@ -37,6 +54,15 @@ class Panel:
         self.canvas.bind("<B1-Motion>", self.on_drag)
         self.canvas.bind("<ButtonRelease-1>", lambda e: setattr(self, "drag", None))
         self.canvas.bind("<Button-3>", self.on_right)
+
+    def rotate(self, quarter_turns):
+        if self.img is None:
+            return
+        self.rotation = (self.rotation + quarter_turns) % 4
+        self.img = self.img.rotate(90 * quarter_turns, expand=True)
+        self.pts = []
+        self.set_image(self.img)
+        self.app.update_hint()
 
     @property
     def done(self):
@@ -119,8 +145,9 @@ class App:
 
         mid = ttk.Frame(root)
         mid.pack()
-        self.photo = Panel(self, mid, "Foto forfra", "#e33", fc.LANDMARKS)
-        self.side = Panel(self, mid, "Foto fra siden (profil)", "#3c3", [n for n, _ in shape.PROFILE_LANDMARKS])
+        self.photo = Panel(self, mid, "Foto forfra", "#e33", fc.LANDMARKS, rotatable=True)
+        self.side = Panel(self, mid, "Foto fra siden (profil)", "#3c3", [n for n, _ in shape.PROFILE_LANDMARKS],
+                          rotatable=True)
         self.tmpl = Panel(self, mid, "Template / resultat", "#3af", fc.LANDMARKS)
 
         # innstillinger - tekstur
@@ -198,16 +225,16 @@ class App:
         path = path or filedialog.askopenfilename(filetypes=[("Bilder", "*.jpg *.jpeg *.png *.bmp *.webp")])
         if path:
             self.photo_path = path
-            self.photo.pts = []
-            self.photo.set_image(Image.open(path).convert("RGB"))
+            self.photo.pts, self.photo.rotation = [], 0
+            self.photo.set_image(open_photo(path))
             self.update_hint()
 
     def load_side(self, path=None):
         path = path or filedialog.askopenfilename(filetypes=[("Bilder", "*.jpg *.jpeg *.png *.bmp *.webp")])
         if path:
             self.side_path = path
-            self.side.pts = []
-            self.side.set_image(Image.open(path).convert("RGB"))
+            self.side.pts, self.side.rotation = [], 0
+            self.side.set_image(open_photo(path))
             self.update_hint()
 
     def load_template(self, path=None):
@@ -251,7 +278,7 @@ class App:
         if p:
             fc.Project(self.photo_path, self.template_path, self.photo.pts, self.tmpl.pts,
                        self.pid.get(), self.settings(), self.side_path, self.side.pts,
-                       asdict(self.shape_settings())).save(p)
+                       asdict(self.shape_settings()), self.photo.rotation, self.side.rotation).save(p)
 
     def open_project(self):
         p = filedialog.askopenfilename(filetypes=[("Prosjekt", "*.json")])
@@ -264,6 +291,9 @@ class App:
             self.load_side(pr.side_path)
         if pr.template_path and Path(pr.template_path).exists():
             self.load_template(pr.template_path)
+        for panel, rot in ((self.photo, pr.photo_rotation), (self.side, pr.side_rotation)):
+            if panel.img is not None and rot:
+                panel.rotate(rot)
         self.photo.pts, self.tmpl.pts, self.side.pts = pr.photo_pts, pr.template_pts, pr.side_pts
         self.pid.set(pr.player_id)
         for k in self.vars:

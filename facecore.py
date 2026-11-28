@@ -258,6 +258,8 @@ class Project:
     side_path: str = ""
     side_pts: list = field(default_factory=list)       # profilpunkter (shape.PROFILE_LANDMARKS)
     shape: dict = field(default_factory=dict)          # shape.ShapeSettings som dict
+    photo_rotation: int = 0                            # kvart-omdreininger mot klokka
+    side_rotation: int = 0
 
     def save(self, path: str | Path):
         Path(path).write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
