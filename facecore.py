@@ -717,6 +717,6 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     prev = dst / "preview"
     prev.mkdir(exist_ok=True)
     face.convert("RGB").save(prev / "face_bsm_alp.png")
-    shape_mod.export_obj(face_fm, prev / "face.obj", "face_bsm_alp.png", meshes={0, 2})
+    shape_mod.export_obj(face_fm, prev / "face.obj", "face_bsm_alp.png", meshes=set(shape_mod.skin_meshes(face_fm)))
     files["obj"] = str(prev / "face.obj")
     return files
