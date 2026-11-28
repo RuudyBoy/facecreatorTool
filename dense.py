@@ -38,7 +38,7 @@ NOSE_TIP, CHIN, NASION = 4, 152, 168
 # ---------------------------------------------------------------------------
 # 1. punkter pa modellen
 def _render_front(fm: Fmdl, tex: np.ndarray, size=800):
-    m = fm.meshes[shape.FACE_MESH]
+    m = fm.meshes[shape.face_mesh(fm)]
     P, UV, F = fm.positions(m), fm.uvs(m), fm.faces(m)
     c = P.mean(0)
     sc = size * 0.8 / (P[:, 1].max() - P[:, 1].min())
@@ -209,7 +209,7 @@ class Fit:
     def project_texture(self, photo: Image.Image, tex_size, template_pts=None, hairline_px=None):
         """Returnerer (foto lagt pa UV-kartet HxWx3, dekning HxW 0..1)."""
         fm = self.fm
-        m = fm.meshes[shape.FACE_MESH]
+        m = fm.meshes[shape.face_mesh(fm)]
         P0, UV, F = fm.positions(m), fm.uvs(m), fm.faces(m)
         P1 = P0 + self.field(P0)
         sc, R, t = self.photo_to_model
@@ -304,9 +304,11 @@ def beard_reference(fm: Fmdl, template_pts) -> dict:
     return {"nose_y": float(lm[8, 1]), "chin": lm[15], "face_z": float(np.median(lm[:, 2]))}
 
 
-def beard_meshes(fm: Fmdl, ref: dict, skip=(shape.FACE_MESH, *shape.RIGID_MESHES)) -> list[int]:
+def beard_meshes(fm: Fmdl, ref: dict, skip=None) -> list[int]:
     """Mesher som stort sett ligger rundt munn/hake/kjeve foran i ansiktet (skjegg/bart)."""
     nose_y, chin, face_z = ref["nose_y"], ref["chin"], ref["face_z"]
+    if skip is None:
+        skip = {shape.face_mesh(fm), *shape.rigid_meshes(fm)}
     out = []
     for m in fm.meshes:
         if m.index in skip or m.vertex_count < 10 or m.pos_offset is None:
@@ -353,7 +355,7 @@ def preview_render(fit: Fit, texture: Image.Image, size=440) -> Image.Image:
     th, tw = T.shape[:2]
     out = Image.new("RGB", (size, size), (45, 45, 45))
     half = size // 2
-    m = fm.meshes[shape.FACE_MESH]
+    m = fm.meshes[shape.face_mesh(fm)]
     P0, UV, F = fm.positions(m), fm.uvs(m), fm.faces(m)
     P = P0 + fit.field(P0)
     n = np.zeros_like(P)

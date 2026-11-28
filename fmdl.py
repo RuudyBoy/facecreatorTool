@@ -176,6 +176,38 @@ class Fmdl:
         st = self.strings()
         return [(st[a], st[b]) for a, b in (struct.unpack_from("<HH", self.data, o) for o in self._entries(6, 4))]
 
+    def mesh_textures(self, m: Mesh) -> dict:
+        """{parameternavn: teksturfilnavn} for meshens materiale."""
+        st = self.strings()
+        refs = self.texture_refs()
+        mesh_off = self._entries(3, 0x30)[m.index]
+        mi = struct.unpack_from("<H", self.data, mesh_off + 4)[0]
+        inst = self._entries(4, 0x10)
+        if mi >= len(inst):
+            return {}
+        _name, _pad, _mat, ntex, _npar, ftex, _fpar = struct.unpack_from("<HHHBBHH", self.data, inst[mi])
+        assigns = self._entries(7, 4)
+        out = {}
+        for k in range(ftex, min(ftex + ntex, len(assigns))):
+            pname, tidx = struct.unpack_from("<HH", self.data, assigns[k])
+            if pname < len(st) and tidx < len(refs):
+                out[st[pname]] = refs[tidx][0]
+        return out
+
+    def skin_mesh_index(self) -> int:
+        """Den storste meshen som bruker face_bsm_alp som grunntekstur (ansiktshuden)."""
+        best, best_n = None, -1
+        for m in self.meshes:
+            if m.pos_offset is None or m.vertex_count < 50:
+                continue
+            tex = self.mesh_textures(m).get("Base_Tex_SRGB", "")
+            if tex.lower().startswith("face_bsm") and m.vertex_count > best_n:
+                if len(np.unique(self.positions(m).round(4), axis=0)) > 1:
+                    best, best_n = m.index, m.vertex_count
+        if best is None:  # ukjent oppbygning: storste mesh
+            best = max(self.meshes, key=lambda m: m.vertex_count).index
+        return best
+
     def replace_strings(self, fn) -> int:
         """fn(streng) -> ny streng eller None. Nye strenger legges til bakerst i
         strengdata-blokka (som er sist i fila), og tabellen pekes dit.

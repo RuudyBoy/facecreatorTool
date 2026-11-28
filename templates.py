@@ -89,8 +89,6 @@ def _skin_color(small: Image.Image, template_pts) -> list:
 def analyse(player: Path, template_pts) -> Candidate | None:
     try:
         fm = fmdl.Fmdl(fmdl.fpk_read(player / "#Win" / "face.fpk", "face_high.fmdl"))
-        if len(fm.meshes) <= shape.FACE_MESH:
-            return None
         lm = shape.model_landmarks(fm, template_pts)
         eb = shape.eye_balance(fm, template_pts)
         tex = _tex_path(player)

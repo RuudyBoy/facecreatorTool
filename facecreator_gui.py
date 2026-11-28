@@ -375,8 +375,12 @@ class App:
             self.template_path = path
             self.template_img = fc.load_rgba(path)
             default = Path(__file__).with_name("default_template_points_pes21.json")
-            if not self.tmpl.pts and self.template_img.size == (1024, 1024) and default.exists():
-                self.tmpl.pts = fc.load_template_points(default)
+            w, h = self.template_img.size
+            if default.exists() and (not self.tmpl.pts or getattr(self, "_tmpl_size", None) not in (None, (w, h))):
+                # standardpunktene er for 1024x1024 - skaleres til malens storrelse (f.eks. 2048)
+                self.tmpl.pts = [[x * w / 1024.0, y * h / 1024.0]
+                                 for x, y in fc.load_template_points(default)]
+            self._tmpl_size = (w, h)
             self.tmpl.set_image(self.template_img)
             self.check_template_eyes(path)
             if fc.template_player_dir(path) is None:
@@ -392,7 +396,7 @@ class App:
         try:
             import fmdl
             fm = fmdl.Fmdl(fmdl.fpk_read(pdir / "#Win" / "face.fpk", "face_high.fmdl"))
-            pts = self.tmpl.pts if len(self.tmpl.pts) >= 18 else shape.load_template_pts()
+            pts = self.tpts1024() if len(self.tmpl.pts) >= 18 else shape.load_template_pts()
             eb = shape.eye_balance(fm, pts)
         except Exception:  # noqa: BLE001
             return
@@ -596,6 +600,8 @@ class App:
             except Exception as e:  # noqa: BLE001
                 import traceback
                 traceback.print_exc()
+                tb = traceback.extract_tb(e.__traceback__)[-1]
+                e = f"{e}  ({Path(tb.filename).name}:{tb.lineno})"
                 self.fit, projected = None, None
                 messagebox.showwarning("Presis modus feilet",
                                        f"Presis modus virket ikke med denne malen:\n{e}\n\n"
@@ -608,6 +614,13 @@ class App:
         self.tmpl.show_pts = True
         self.tmpl.set_image(self.result)
         return True
+
+    def tpts1024(self):
+        """Malpunktene i 1024-skala (3D-oppslaget bruker UV-er, uavhengig av teksturstorrelse)."""
+        if self.template_img is None:
+            return self.tmpl.pts
+        w, h = self.template_img.size
+        return [[x * 1024.0 / w, y * 1024.0 / h] for x, y in self.tmpl.pts]
 
     def make_fit(self):
         """Presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
@@ -626,7 +639,7 @@ class App:
         self.root.config(cursor="watch"); self.root.update()
         try:
             return dense.prepare(self.template_path, self.template_img, self.photo_dense, self.shape_settings(),
-                                 self.tmpl.pts, self.side.pts if self.side.done else None)
+                                 self.tpts1024(), self.side.pts if self.side.done else None)
         finally:
             self.root.config(cursor="")
 
@@ -658,7 +671,7 @@ class App:
         import fmdl
         try:
             fm = fmdl.Fmdl(fmdl.fpk_read(fpk, "face_high.fmdl"))
-            field, _, _ = shape.build_field(fm, self.tmpl.pts, self.photo.pts,
+            field, _, _ = shape.build_field(fm, self.tpts1024(), self.photo.pts,
                                             self.side.pts if self.side.done else None, self.shape_settings())
             img = shape.preview_image(fm, field, VIEW)
         except Exception as e:  # noqa: BLE001

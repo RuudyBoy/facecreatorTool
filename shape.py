@@ -38,7 +38,35 @@ PROFILE_LANDMARKS = [
 ]
 N_PROFILE = len(PROFILE_LANDMARKS)
 FACE_MESH = 2          # hudmeshen i face_high.fmdl (UV 0.1-0.9)
-RIGID_MESHES = {1, 3}  # oyeepler
+RIGID_MESHES = {1, 3}  # oyeepler (i 14083-oppbygningen)
+
+
+def face_mesh(fm) -> int:
+    """Indeks til hudmeshen (ikke alltid 2 - avhenger av hvordan modellen er laget)."""
+    idx = getattr(fm, "_skin_idx", None)
+    if idx is None:
+        try:
+            idx = fm.skin_mesh_index()
+        except Exception:  # noqa: BLE001
+            idx = FACE_MESH
+        fm._skin_idx = idx
+    return idx
+
+
+def rigid_meshes(fm) -> set:
+    """Sma mesher rundt oynene (oyeepler/oyelinjer) flyttes stivt."""
+    skin = face_mesh(fm)
+    out = set()
+    for m in fm.meshes:
+        if m.index == skin or m.pos_offset is None or m.vertex_count > 200:
+            continue
+        p = fm.positions(m)
+        if np.ptp(p[:, 0]) > 0.035:  # spenner over begge oynene: folg feltet mykt
+            continue
+        tex = fm.mesh_textures(m).get("Base_Tex_SRGB", "")
+        if not tex.lower().startswith("face_bsm"):
+            out.add(m.index)
+    return out
 
 
 # Speilpar (venstre, hoyre) og midtpunkter i facecore.LANDMARKS
@@ -118,7 +146,7 @@ SHAPE_LANDMARKS = 18  # oyelokk-punktene (18-21) brukes bare til teksturen
 
 def model_landmarks(fm: Fmdl, template_pts_px, tex_size=(1024, 1024)) -> np.ndarray:
     uvp = np.array(template_pts_px, float)[:SHAPE_LANDMARKS] / np.array(tex_size, float)
-    return uv_to_3d(fm, FACE_MESH, uvp)
+    return uv_to_3d(fm, face_mesh(fm), uvp)
 
 
 def eye_balance(fm: Fmdl, template_pts) -> float:
@@ -127,7 +155,7 @@ def eye_balance(fm: Fmdl, template_pts) -> float:
     Maler andel av et rutenett over hver oyeapning som dekkes av hudtrekanter."""
     import render3d
     lm = model_landmarks(fm, template_pts)
-    m = fm.meshes[FACE_MESH]
+    m = fm.meshes[face_mesh(fm)]
     P, F = fm.positions(m), fm.faces(m)
     fracs = []
     for a, b in ((3, 4), (5, 6)):
@@ -323,7 +351,7 @@ def preview_image(fm_face: Fmdl, field: RBF, size=440):
     """Ny form forfra og fra siden, farget etter hvor mye den er flyttet
     (bla = uendret, rod = 10 mm eller mer). Gra strek = original kontur."""
     from PIL import Image, ImageDraw
-    m = fm_face.meshes[FACE_MESH]
+    m = fm_face.meshes[face_mesh(fm_face)]
     p0 = fm_face.positions(m)
     dv = field(p0)
     p1 = p0 + dv

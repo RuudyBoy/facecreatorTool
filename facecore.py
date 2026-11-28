@@ -403,12 +403,13 @@ def dense_mask(cover: np.ndarray, feather_px: int) -> np.ndarray:
     """Maske for presis modus: tetter sma hull (innsiden av leppene, neseborene),
     og myker opp kanten litt."""
     im = Image.fromarray((np.clip(cover, 0, 1) * 255).astype(np.uint8), "L")
-    k = max(3, (cover.shape[0] // 40) | 1)
-    closed = im.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.MinFilter(k))
+    size = im.size
+    small = im.resize((512, 512), Image.BILINEAR)   # raskt ogsa for 2048-teksturer
+    closed = small.filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.MinFilter(13)).resize(size, Image.BILINEAR)
     m = np.maximum(np.asarray(closed, np.float32) / 255.0, cover)
     if feather_px > 0:
         m = np.asarray(Image.fromarray((m * 255).astype(np.uint8), "L").filter(
-            ImageFilter.GaussianBlur(max(1.0, feather_px * 0.25))), np.float32) / 255.0
+            ImageFilter.GaussianBlur(max(1.0, feather_px * 0.25 * cover.shape[0] / 1024))), np.float32) / 255.0
     return m * m * (3 - 2 * m)
 
 
@@ -658,6 +659,9 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     files["fpk"] = str(fpk_out)
     s = shape_settings or shape_mod.ShapeSettings()
     tp = template_pts or shape_mod.load_template_pts()
+    if template_pts:
+        # 3D-oppslag bruker 1024-skala uansett teksturstorrelse
+        tp = [[x * 1024.0 / face.width, y * 1024.0 / face.height] for x, y in template_pts]
     face_fm = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "face_high.fmdl"))
     try:
         hair = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "hair_high.fmdl"))
@@ -670,15 +674,14 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
         for label, fm_ in (("face", face_fm), ("har", hair)):
             if fm_ is None:
                 continue
-            bm = dense.beard_meshes(fm_, beard_lm, skip=(shape_mod.FACE_MESH, *shape_mod.RIGID_MESHES)
-                                    if fm_ is face_fm else ())
+            bm = dense.beard_meshes(fm_, beard_lm, skip=None if fm_ is face_fm else ())
             dense.hide_meshes(fm_, bm)
             if bm:
                 files[f"skjegg skjult ({label})"] = ", ".join(map(str, bm))
     if make_shape:
         if field is None:
             field, _, _ = shape_mod.build_field(face_fm, tp, front_pts, side_pts, s)
-        shape_mod.apply_field(face_fm, field, shape_mod.RIGID_MESHES)
+        shape_mod.apply_field(face_fm, field, shape_mod.rigid_meshes(face_fm))
         if hair is not None and s.affect_hair:
             shape_mod.apply_field(hair, field)
     # VIKTIG: modellen peker pa teksturmappa til en bestemt spiller-ID. Uten denne
