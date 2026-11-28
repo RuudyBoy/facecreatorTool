@@ -109,13 +109,23 @@ def find_hairline(img: Image.Image, start, nasion) -> list[float]:
     return best
 
 
-def detect_front(img: Image.Image) -> list[list[float]] | None:
+def detect_front_full(img: Image.Image):
+    """Returnerer (22 punkter, alle 478 MediaPipe-punkter) eller (None, None)."""
     mesh = _mesh(img)
     if mesh is None:
-        return None
+        return None, None
     pts = [[float(mesh[i, 0]), float(mesh[i, 1])] for i in MP_INDEX]
     pts[0] = find_hairline(img, mesh[10], mesh[168])
-    return pts
+    return pts, mesh
+
+
+def detect_front(img: Image.Image) -> list[list[float]] | None:
+    return detect_front_full(img)[0]
+
+
+def dense_front(img: Image.Image):
+    """Alle 478 punkter (x, y, z i piksler) eller None."""
+    return _mesh(img)
 
 
 # ---------------------------------------------------------------------------

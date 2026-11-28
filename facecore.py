@@ -361,10 +361,24 @@ def load_rgba(path: str) -> Image.Image:
     return Image.open(path).convert("RGBA")
 
 
+def dense_mask(cover: np.ndarray, feather_px: int) -> np.ndarray:
+    """Maske for presis modus: tetter sma hull (innsiden av leppene, neseborene),
+    og myker opp kanten litt."""
+    im = Image.fromarray((np.clip(cover, 0, 1) * 255).astype(np.uint8), "L")
+    k = max(3, (cover.shape[0] // 40) | 1)
+    closed = im.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.MinFilter(k))
+    m = np.maximum(np.asarray(closed, np.float32) / 255.0, cover)
+    if feather_px > 0:
+        m = np.asarray(Image.fromarray((m * 255).astype(np.uint8), "L").filter(
+            ImageFilter.GaussianBlur(max(1.0, feather_px * 0.25))), np.float32) / 255.0
+    return m * m * (3 - 2 * m)
+
+
 def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pts,
-               s: Settings) -> tuple[Image.Image, Image.Image]:
-    """Returnerer (ferdig tekstur RGBA, maske L)."""
-    if len(photo_pts) != N_LANDMARKS or len(template_pts) != N_LANDMARKS:
+               s: Settings, projected=None) -> tuple[Image.Image, Image.Image]:
+    """Returnerer (ferdig tekstur RGBA, maske L).
+    projected = (foto pa UV HxWx3, dekning HxW) fra dense.Fit.project_texture (presis modus)."""
+    if projected is None and (len(photo_pts) != N_LANDMARKS or len(template_pts) != N_LANDMARKS):
         raise ValueError(f"Trenger {N_LANDMARKS} punkter i begge bildene.")
     tw, th = template.size
     tmpl = np.asarray(template, dtype=np.float32) / 255.0
@@ -373,9 +387,15 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
         t_rgb, t_a = remove_beard(t_rgb, t_a, template_pts, s.remove_beard)
     ph = np.asarray(photo.convert("RGB"), dtype=np.float32) / 255.0
 
-    warped, cover = warp_piecewise(ph, augment_points(photo_pts), augment_points(template_pts), (tw, th))
-    warped = adjust(warped, s.brightness, s.contrast, s.saturation)
-    mask = soft_mask(cover, s.shrink, s.feather) * s.blend
+    if projected is not None:
+        warped, cover = projected
+        warped = adjust(warped, s.brightness, s.contrast, s.saturation)
+        mask = dense_mask(cover, s.feather) * s.blend
+        cover = (mask > 0.02).astype(np.float32)
+    else:
+        warped, cover = warp_piecewise(ph, augment_points(photo_pts), augment_points(template_pts), (tw, th))
+        warped = adjust(warped, s.brightness, s.contrast, s.saturation)
+        mask = soft_mask(cover, s.shrink, s.feather) * s.blend
 
     base = t_rgb
     if s.color_mode == "photo_to_template":
@@ -532,7 +552,7 @@ def recolor_hair_texture(img: Image.Image, target_rgb) -> Image.Image:
 
 def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id: str,
                   front_pts=None, side_pts=None, shape_settings=None, template_pts=None,
-                  hair_color=None, photo_mask=None) -> dict:
+                  hair_color=None, photo_mask=None, field=None, hide_beard=False) -> dict:
     """Lager en ferdig mappe <out_dir>/<ID>/ som kan legges i livecpk.
     - face_bsm_alp (.ftex/.dds) fra fotoet
     - ovrige teksturer kopieres fra template-spilleren
@@ -573,21 +593,37 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     if (src / "#Win" / "face.fpkd").exists():
         shutil.copy2(src / "#Win" / "face.fpkd", dst / "#Win" / "face.fpkd")
     files["fpk"] = str(fpk_out)
-    if not front_pts or len(front_pts) < 18:
+    if field is None and (not front_pts or len(front_pts) < 18):
         return files
     s = shape_settings or shape_mod.ShapeSettings()
     tp = template_pts or shape_mod.load_template_pts()
     face_fm = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "face_high.fmdl"))
-    field, _, _ = shape_mod.build_field(face_fm, tp, front_pts, side_pts, s)
+    beard_lm = None
+    if hide_beard:
+        import dense
+        beard_lm = dense.beard_reference(face_fm, tp)
+        bm = dense.beard_meshes(face_fm, beard_lm)
+        dense.hide_meshes(face_fm, bm)
+        if bm:
+            files["skjegg skjult (face)"] = ", ".join(map(str, bm))
+    if field is None:
+        field, _, _ = shape_mod.build_field(face_fm, tp, front_pts, side_pts, s)
     shape_mod.apply_field(face_fm, field, shape_mod.RIGID_MESHES)
     fmdl_mod.fpk_replace_same_size(fpk_out, "face_high.fmdl", bytes(face_fm.data), fpk_out)
-    if s.affect_hair:
-        try:
-            hair = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "hair_high.fmdl"))
+    try:
+        hair = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "hair_high.fmdl"))
+    except KeyError:
+        hair = None
+    if hair is not None and (s.affect_hair or hide_beard):
+        if hide_beard:
+            import dense
+            bm = dense.beard_meshes(hair, beard_lm, skip=())
+            dense.hide_meshes(hair, bm)
+            if bm:
+                files["skjegg skjult (har)"] = ", ".join(map(str, bm))
+        if s.affect_hair:
             shape_mod.apply_field(hair, field)
-            fmdl_mod.fpk_replace_same_size(fpk_out, "hair_high.fmdl", bytes(hair.data), fpk_out)
-        except KeyError:
-            pass
+        fmdl_mod.fpk_replace_same_size(fpk_out, "hair_high.fmdl", bytes(hair.data), fpk_out)
     prev = dst / "preview"
     prev.mkdir(exist_ok=True)
     face.convert("RGB").save(prev / "face_bsm_alp.png")

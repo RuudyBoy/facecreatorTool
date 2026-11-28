@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image, ImageOps, ImageTk
 
 import autopoints
+import dense
 import facecore as fc
 import shape
 import templates
@@ -120,6 +121,8 @@ class Panel:
             return
         self.rotation = (self.rotation + quarter_turns) % 4
         self.pts = []
+        if self is getattr(self.app, "photo", None):
+            self.app.photo_dense = None
         self.set_image(self.img.rotate(90 * quarter_turns, expand=True))
         self.app.update_hint()
 
@@ -218,6 +221,8 @@ class App:
         self.result: Image.Image | None = None
         self.photo_path = self.side_path = self.template_path = ""
         self.template_img = None
+        self.photo_dense = None   # MediaPipe 478 punkter i fotoet forfra
+        self.fit = None           # dense.Fit fra siste forhandsvisning
 
         top = ttk.Frame(root)
         top.pack(fill=tk.X, padx=6, pady=4)
@@ -277,6 +282,8 @@ class App:
         self.affect_hair = tk.BooleanVar(value=True)
         self.symmetric = tk.BooleanVar(value=d.symmetric)
         ttk.Checkbutton(so, text="Endre hodeform", variable=self.make_shape).pack(side=tk.LEFT, padx=4)
+        self.precise = tk.BooleanVar(value=True)
+        ttk.Checkbutton(so, text="Presis modus (478 punkter)", variable=self.precise).pack(side=tk.LEFT, padx=4)
         for label, var, lo, hi in (("Styrke", self.shape_strength, 0, 1.5), ("Mykhet", self.shape_radius, 0.02, 0.06),
                                    ("Glatting", self.shape_smoothing, 0, 1), ("Maks mm", self.shape_max, 3, 20)):
             ttk.Label(so, text=label).pack(side=tk.LEFT)
@@ -349,6 +356,7 @@ class App:
         path = path or filedialog.askopenfilename(filetypes=[("Bilder", "*.jpg *.jpeg *.png *.bmp *.webp")])
         if path:
             self.photo_path = path
+            self.photo_dense = None
             self.photo.pts, self.photo.rotation = [], 0
             self.photo.set_image(open_photo(path))
             self.update_hint()
@@ -470,7 +478,7 @@ class App:
             return
         self.root.config(cursor="watch"); self.root.update()
         try:
-            pts = autopoints.detect_front(self.photo.img)
+            pts, self.photo_dense = autopoints.detect_front_full(self.photo.img)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil", f"Automatiske punkter feilet:\n{e}")
             return
@@ -561,14 +569,40 @@ class App:
             messagebox.showerror("Mangler", "Last inn foto forfra og template forst.")
             return False
         try:
+            projected = None
+            self.fit = self.make_fit()
+            if self.fit is not None:
+                hair = self.photo.pts[0] if self.photo.pts else None
+                projected = self.fit.project_texture(self.photo.img, self.template_img.size, hairline_px=hair)
             self.result, self.result_mask = fc.build_face(self.photo.img, self.template_img,
-                                           self.photo.pts, self.tmpl.pts, self.settings())
+                                           self.photo.pts, self.tmpl.pts, self.settings(), projected=projected)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil", str(e))
             return False
         self.tmpl.show_pts = True
         self.tmpl.set_image(self.result)
         return True
+
+    def make_fit(self):
+        """Presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
+        if not (self.precise.get() and self.make_shape.get()):
+            return None
+        if self.photo_dense is None and autopoints.mediapipe_available():
+            self.root.config(cursor="watch"); self.root.update()
+            try:
+                self.photo_dense = autopoints.dense_front(self.photo.img)
+            except Exception:  # noqa: BLE001
+                self.photo_dense = None
+            finally:
+                self.root.config(cursor="")
+        if self.photo_dense is None:
+            return None
+        self.root.config(cursor="watch"); self.root.update()
+        try:
+            return dense.prepare(self.template_path, self.template_img, self.photo_dense, self.shape_settings(),
+                                 self.tmpl.pts, self.side.pts if self.side.done else None)
+        finally:
+            self.root.config(cursor="")
 
     def point_warnings(self) -> list[str]:
         w = []
@@ -587,6 +621,14 @@ class App:
         if fpk is None or not fpk.exists():
             messagebox.showerror("Mangler", "Fant ikke #Win\\face.fpk ved templaten.")
             return
+        if self.precise.get():
+            if not self.preview():
+                return
+            if self.fit is not None:
+                self.tmpl.highlight = None
+                self.tmpl.show_pts = False
+                self.tmpl.set_image(dense.preview_render(self.fit, self.result, VIEW))
+                return
         import fmdl
         try:
             fm = fmdl.Fmdl(fmdl.fpk_read(fpk, "face_high.fmdl"))
@@ -638,7 +680,9 @@ class App:
                 shape_settings=self.shape_settings(), template_pts=self.tmpl.pts,
                 hair_color=self.hair_color if self.hair_on.get() else None,
                 photo_mask=(np.asarray(self.result_mask, dtype=np.float32) / 255.0)
-                if getattr(self, "result_mask", None) is not None else None)
+                if getattr(self, "result_mask", None) is not None else None,
+                field=self.fit.field if self.fit is not None else None,
+                hide_beard=self.vars["remove_beard"].get() >= 0.5)
 
     # ---------------- malbibliotek ----------------
     CONFIG = Path(__file__).with_name("facecreator_config.json")

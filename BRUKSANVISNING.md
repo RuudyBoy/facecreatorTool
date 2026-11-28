@@ -1,4 +1,4 @@
-# Facecreator for Football Life 27 – versjon 0.6
+# Facecreator for Football Life 27 – versjon 0.7
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
@@ -33,6 +33,16 @@ Programmet sjekker punktene automatisk og sier fra hvis noe ser feil ut.
    - «Styrke» (0,7 er standard), «Mykhet» (hvor bredt endringen spres), «Glatting» (demper klikk-unøyaktighet), «Maks mm» (sikkerhetsgrense), «Symmetrisk» (gjør venstre og høyre side like – anbefalt).
    - Programmet sjekker punktene (rekkefølge, venstre/høyre, skjevt bilde) og advarer før eksport.
 6. Skriv **spiller-ID** og trykk **Eksporter spillermappe**. Velg en tom arbeidsmappe.
+
+## Presis modus (nytt i 0.7, på som standard)
+Programmet finner 478 punkter i ansiktet ditt **og** de samme 478 punktene på selve 3D-modellen til malen (det tegner modellen og kjører ansiktsgjenkjenning på den). Så:
+- lages hodeformen ut fra alle 478 punktene (ikke bare 18), og
+- fotoet legges rett på det nye 3D-hodet, slik at øyne, nese og munn i teksturen havner nøyaktig der de er på modellen.
+
+Du trenger MediaPipe (installeres av `start.bat`) og en mal fra en face-mappe. Presis modus bruker punktene som MediaPipe finner, ikke punktene du drar på selv. Ta av haken for **Presis modus** hvis du vil bruke dine egne punkter.
+**Forhåndsvis hodeform** viser nå det ferdige hodet med tekstur forfra og fra siden.
+
+Hvis malen har skjegg som egen 3D-del, prøver **Fjern skjegg fra mal** også å skjule den.
 
 ## Finn beste mal (nytt i 0.6)
 Ansiktet blir alltid litt likt templaten det bygges på. Derfor kan programmet velge den malen som passer best til bildene dine:

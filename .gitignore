@@ -12,3 +12,5 @@ models/
 templates_index.json
 templates/
 .venv/
+dense_cache.json
+facecreator_config.json
