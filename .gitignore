@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.dds
+*.ftex
+*.fpk
+*.fpkd
+*.fmdl
+*.obj
+*.mtl
+out/
