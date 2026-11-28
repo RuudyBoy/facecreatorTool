@@ -434,7 +434,11 @@ def dds_with_mips(img: Image.Image) -> bytes:
         if w == 1 and h == 1:
             break
         w, h = max(1, w // 2), max(1, h // 2)
-        cur = img.resize((w, h), Image.LANCZOS)
+        # RGB og alfa skaleres hver for seg: Pillow premultipliserer RGBA ved resize,
+        # og da forsvinner fargen der alfa = 0 (hele huden i face_bsm_alp!)
+        rgb = img.convert("RGB").resize((w, h), Image.LANCZOS)
+        a = img.getchannel("A").resize((w, h), Image.LANCZOS)
+        cur = Image.merge("RGBA", (*rgb.split(), a))
     struct.pack_into("<I", header, 8, struct.unpack_from("<I", header, 8)[0] | 0x20000)   # MIPMAPCOUNT
     struct.pack_into("<I", header, 28, len(levels))
     struct.pack_into("<I", header, 108, struct.unpack_from("<I", header, 108)[0] | 0x400008)  # COMPLEX|MIPMAP

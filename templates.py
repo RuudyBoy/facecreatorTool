@@ -71,7 +71,7 @@ def _tex_path(player: Path) -> Path:
 def _small_texture(tex: Path) -> Image.Image:
     if tex.suffix.lower() == ".ftex":
         return ftex_mip_image(tex, 2)
-    return Image.open(tex).convert("RGBA").resize((256, 256))
+    return Image.open(tex).convert("RGB").resize((256, 256))
 
 
 def _skin_color(small: Image.Image, template_pts) -> list:

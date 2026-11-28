@@ -1,4 +1,4 @@
-# Facecreator for Football Life 27 – versjon 0.7.1
+# Facecreator for Football Life 27 – versjon 0.7.2
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
