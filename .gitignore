@@ -11,3 +11,4 @@ out/
 models/
 templates_index.json
 templates/
+.venv/

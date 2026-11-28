@@ -4,7 +4,7 @@ Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer treng
 
 ## Installer (Windows 10)
 1. Installer Python 3.11+ fra python.org (huk av «Add Python to PATH»).
-2. Dobbeltklikk `start.bat`. Den installerer Pillow, numpy og MediaPipe (gratis ansiktsgjenkjenning fra Google) og starter programmet.
+2. Dobbeltklikk `start.bat`. Første gang lager den et eget Python-miljø i mappen `.venv` og installerer Pillow, numpy og MediaPipe (gratis ansiktsgjenkjenning fra Google) der, uten å røre resten av Python-installasjonen din. Deretter starter programmet. Hvis noe går galt: slett `.venv` og kjør `start.bat` på nytt.
    Første gang du bruker «Auto-punkter» lastes en liten modellfil (3,7 MB) ned til `models\`.
 
 ## Bilder du trenger
