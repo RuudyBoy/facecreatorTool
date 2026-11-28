@@ -1,4 +1,4 @@
-# Facecreator for Football Life 27 – versjon 0.7
+# Facecreator for Football Life 27 – versjon 0.7.1
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
@@ -33,6 +33,10 @@ Programmet sjekker punktene automatisk og sier fra hvis noe ser feil ut.
    - «Styrke» (0,7 er standard), «Mykhet» (hvor bredt endringen spres), «Glatting» (demper klikk-unøyaktighet), «Maks mm» (sikkerhetsgrense), «Symmetrisk» (gjør venstre og høyre side like – anbefalt).
    - Programmet sjekker punktene (rekkefølge, venstre/høyre, skjevt bilde) og advarer før eksport.
 6. Skriv **spiller-ID** og trykk **Eksporter spillermappe**. Velg en tom arbeidsmappe.
+
+## Viktig: spiller-ID (rettet i 0.7.1)
+3D-modellen i `face.fpk` sier hvilken mappe spillet skal hente teksturene fra (`.../face/real/<ID>/sourceimages/`). Før 0.7.1 pekte den fortsatt på malens mappe, så spillet viste **malens** hud, skjegg og øyne, og ikke ditt bilde. Nå skrives din spiller-ID inn i modellen.
+**Spiller-ID i programmet må være nøyaktig det samme som navnet på mappen** du legger i `livecpk\...\face\real\`, og det samme som ID-en spilleren har i spillet.
 
 ## Presis modus (nytt i 0.7, på som standard)
 Programmet finner 478 punkter i ansiktet ditt **og** de samme 478 punktene på selve 3D-modellen til malen (det tegner modellen og kjører ansiktsgjenkjenning på den). Så:

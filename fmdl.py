@@ -163,6 +163,54 @@ class Fmdl:
     def save(self, path):
         Path(path).write_bytes(bytes(self.data))
 
+    # ---------------- strenger (teksturstier) ----------------
+    def strings(self) -> list[str]:
+        base = self.b1[3][0]
+        out = []
+        for o in self._entries(12, 8):
+            _sec, ln, off = struct.unpack_from("<HHI", self.data, o)
+            out.append(bytes(self.data[base + off:base + off + ln]).decode("latin1"))
+        return out
+
+    def texture_refs(self) -> list[tuple[str, str]]:
+        st = self.strings()
+        return [(st[a], st[b]) for a, b in (struct.unpack_from("<HH", self.data, o) for o in self._entries(6, 4))]
+
+    def replace_strings(self, fn) -> int:
+        """fn(streng) -> ny streng eller None. Nye strenger legges til bakerst i
+        strengdata-blokka (som er sist i fila), og tabellen pekes dit.
+        Returnerer antall endrede strenger. Filstorrelsen kan endres."""
+        sd_abs, sd_len = self.b1[3]
+        if sd_abs + sd_len != len(self.data):
+            raise ValueError("Strengdata er ikke sist i fila - kan ikke utvide.")
+        n0, n1 = struct.unpack_from("<II", self.data, 0x20)
+        extra = bytearray()
+        changed = 0
+        for o in self._entries(12, 8):
+            sec, ln, off = struct.unpack_from("<HHI", self.data, o)
+            old = bytes(self.data[sd_abs + off:sd_abs + off + ln]).decode("latin1")
+            new = fn(old)
+            if new is None or new == old:
+                continue
+            nb = new.encode("latin1")
+            struct.pack_into("<HHI", self.data, o, sec, len(nb), sd_len + len(extra))
+            extra += nb + b"\0"
+            changed += 1
+        if not changed:
+            return 0
+        self.data += extra
+        new_len = sd_len + len(extra)
+        # seksjon1-info: blokk 3 sin lengde, og total seksjon1-lengde i headeren
+        p = 0x40 + 8 * n0
+        for i in range(n1):
+            bid, off, ln = struct.unpack_from("<III", self.data, p + 12 * i)
+            if bid == 3:
+                struct.pack_into("<III", self.data, p + 12 * i, bid, off, new_len)
+        s1off, s1len = struct.unpack_from("<II", self.data, 0x30)
+        struct.pack_into("<I", self.data, 0x34, s1len + len(extra))
+        self.b1[3] = (sd_abs, new_len)
+        return changed
+
 
 # ---------------------------------------------------------------------------
 # FPK: patch en fil inne i face.fpk (samme storrelse)
@@ -182,6 +230,26 @@ def fpk_read(path, name) -> bytes:
         if n == name:
             return d[off:off + size]
     raise KeyError(name)
+
+
+def fpk_rebuild(fpk_in, replacements: dict, fpk_out):
+    """Skriver fpk pa nytt med nye filer (kan ha ny storrelse). Navn og MD5 beholdes."""
+    d = bytes(Path(fpk_in).read_bytes())
+    ents = fpk_entries(d)
+    n = len(ents)
+    first = min(off for _, off, _ in ents)
+    head = bytearray(d[:first])
+    body = bytearray()
+    for i, (name, off, size) in enumerate(ents):
+        data = replacements.get(name, d[off:off + size])
+        pos = first + len(body)
+        struct.pack_into("<QQ", head, 0x30 + 0x30 * i, pos, len(data))
+        body += data
+        body += b"\0" * ((-len(body)) % 16)
+    out = head + body
+    struct.pack_into("<I", out, 0x0A, len(out))  # total filstorrelse
+    assert n == struct.unpack_from("<I", out, 0x24)[0]
+    Path(fpk_out).write_bytes(bytes(out))
 
 
 def fpk_replace_same_size(fpk_in, name, new_bytes, fpk_out):

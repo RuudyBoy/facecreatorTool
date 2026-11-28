@@ -550,6 +550,23 @@ def recolor_hair_texture(img: Image.Image, target_rgb) -> Image.Image:
     return Image.fromarray((np.dstack([rgb, a[..., 3]]) * 255 + 0.5).astype(np.uint8), "RGBA")
 
 
+def retarget_textures(fm, player_id: str) -> set:
+    """Bytter /Assets/.../face/real/<gammel ID>/sourceimages/ til ny ID i modellen.
+    Returnerer de gamle ID-ene."""
+    import re
+    old_ids = set()
+    pat = re.compile(r"^(/Assets/.*/face/real/)([^/]+)(/sourceimages/)$")
+
+    def fn(st):
+        m = pat.match(st)
+        if not m:
+            return None
+        old_ids.add(m.group(2))
+        return f"{m.group(1)}{player_id}{m.group(3)}"
+    fm.replace_strings(fn)
+    return old_ids
+
+
 def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id: str,
                   front_pts=None, side_pts=None, shape_settings=None, template_pts=None,
                   hair_color=None, photo_mask=None, field=None, hide_beard=False) -> dict:
@@ -589,41 +606,64 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     fpk_in = src / "#Win" / "face.fpk"
     (dst / "#Win").mkdir(parents=True, exist_ok=True)
     fpk_out = dst / "#Win" / "face.fpk"
-    shutil.copy2(fpk_in, fpk_out)
     if (src / "#Win" / "face.fpkd").exists():
         shutil.copy2(src / "#Win" / "face.fpkd", dst / "#Win" / "face.fpkd")
     files["fpk"] = str(fpk_out)
-    if field is None and (not front_pts or len(front_pts) < 18):
-        return files
     s = shape_settings or shape_mod.ShapeSettings()
     tp = template_pts or shape_mod.load_template_pts()
     face_fm = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "face_high.fmdl"))
-    beard_lm = None
-    if hide_beard:
-        import dense
-        beard_lm = dense.beard_reference(face_fm, tp)
-        bm = dense.beard_meshes(face_fm, beard_lm)
-        dense.hide_meshes(face_fm, bm)
-        if bm:
-            files["skjegg skjult (face)"] = ", ".join(map(str, bm))
-    if field is None:
-        field, _, _ = shape_mod.build_field(face_fm, tp, front_pts, side_pts, s)
-    shape_mod.apply_field(face_fm, field, shape_mod.RIGID_MESHES)
-    fmdl_mod.fpk_replace_same_size(fpk_out, "face_high.fmdl", bytes(face_fm.data), fpk_out)
     try:
         hair = fmdl_mod.Fmdl(fmdl_mod.fpk_read(fpk_in, "hair_high.fmdl"))
     except KeyError:
         hair = None
-    if hair is not None and (s.affect_hair or hide_beard):
-        if hide_beard:
-            import dense
-            bm = dense.beard_meshes(hair, beard_lm, skip=())
-            dense.hide_meshes(hair, bm)
+    make_shape = field is not None or (front_pts and len(front_pts) >= 18)
+    if hide_beard:
+        import dense
+        beard_lm = dense.beard_reference(face_fm, tp)
+        for label, fm_ in (("face", face_fm), ("har", hair)):
+            if fm_ is None:
+                continue
+            bm = dense.beard_meshes(fm_, beard_lm, skip=(shape_mod.FACE_MESH, *shape_mod.RIGID_MESHES)
+                                    if fm_ is face_fm else ())
+            dense.hide_meshes(fm_, bm)
             if bm:
-                files["skjegg skjult (har)"] = ", ".join(map(str, bm))
-        if s.affect_hair:
+                files[f"skjegg skjult ({label})"] = ", ".join(map(str, bm))
+    if make_shape:
+        if field is None:
+            field, _, _ = shape_mod.build_field(face_fm, tp, front_pts, side_pts, s)
+        shape_mod.apply_field(face_fm, field, shape_mod.RIGID_MESHES)
+        if hair is not None and s.affect_hair:
             shape_mod.apply_field(hair, field)
-        fmdl_mod.fpk_replace_same_size(fpk_out, "hair_high.fmdl", bytes(hair.data), fpk_out)
+    # VIKTIG: modellen peker pa teksturmappa til en bestemt spiller-ID. Uten denne
+    # endringen bruker spillet malens (eller en annen spillers) teksturer i stedet for vare.
+    ref_ids = retarget_textures(face_fm, player_id)
+    if hair is not None:
+        ref_ids |= retarget_textures(hair, player_id)
+    repl = {"face_high.fmdl": bytes(face_fm.data)}
+    if hair is not None:
+        repl["hair_high.fmdl"] = bytes(hair.data)
+    fmdl_mod.fpk_rebuild(fpk_in, repl, fpk_out)
+    # teksturer modellen trenger, men som mangler i malmappa: hent fra mappa den pekte pa
+    needed = {Path(n).stem for fm_ in (face_fm, hair) if fm_ is not None
+              for n, pth in fm_.texture_refs() if "/face/real/" in pth}
+    missing = []
+    for stem in sorted(needed):
+        if (dst_tex / f"{stem}.ftex").exists():
+            continue
+        found = None
+        for rid in ref_ids:
+            c = src.parent / rid / "sourceimages" / "#windx11" / f"{stem}.ftex"
+            if c.exists():
+                found = c
+                break
+        if found:
+            shutil.copy2(found, dst_tex / found.name)
+        else:
+            missing.append(stem)
+    if missing:
+        files["advarsel"] = "Fant ikke disse teksturene: " + ", ".join(missing)
+    if not make_shape:
+        return files
     prev = dst / "preview"
     prev.mkdir(exist_ok=True)
     face.convert("RGB").save(prev / "face_bsm_alp.png")
