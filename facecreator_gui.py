@@ -588,10 +588,18 @@ class App:
             return False
         try:
             projected = None
-            self.fit = self.make_fit()
-            if self.fit is not None:
-                hair = self.photo.pts[0] if self.photo.pts else None
-                projected = self.fit.project_texture(self.photo.img, self.template_img.size, hairline_px=hair)
+            try:
+                self.fit = self.make_fit()
+                if self.fit is not None:
+                    hair = self.photo.pts[0] if self.photo.pts else None
+                    projected = self.fit.project_texture(self.photo.img, self.template_img.size, hairline_px=hair)
+            except Exception as e:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+                self.fit, projected = None, None
+                messagebox.showwarning("Presis modus feilet",
+                                       f"Presis modus virket ikke med denne malen:\n{e}\n\n"
+                                       "Bruker vanlig metode i stedet.")
             self.result, self.result_mask = fc.build_face(self.photo.img, self.template_img,
                                            self.photo.pts, self.tmpl.pts, self.settings(), projected=projected)
         except Exception as e:  # noqa: BLE001

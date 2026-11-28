@@ -132,6 +132,9 @@ class Fit:
         valid = ~np.isnan(model_lm[:, 0])
         valid[len(photo_lm):] = False
         self.valid = np.where(valid)[0]
+        if len(self.valid) < 150:
+            raise ValueError(f"Fant bare {len(self.valid)} ansiktspunkter pa malens 3D-modell. "
+                             "Prov en annen mal, eller ta av Presis modus.")
         L = model_lm[self.valid]
         Q = photo_lm[self.valid]
         stable = np.array([i not in UNSTABLE for i in self.valid])
@@ -179,6 +182,7 @@ class Fit:
                 self.field = shape.SumField(self.field, shape.RBF(c2, np.vstack([sd, np.zeros_like(anc)]),
                                                                   s.radius, reg=1e-3))
         self.L, self.Q = L, Q
+        self.photo_full = np.asarray(photo_lm, float)
 
     def _profile_dz(self, L, disp, template_pts, photo_lm, side_pts):
         """Bruker profilbildet til dybde (nese, lepper, hake, panne) - som i shape.py."""
@@ -271,8 +275,7 @@ class Fit:
     def _face_region(self, photo_size, hairline_px):
         from PIL import ImageDraw, ImageFilter
         Wp, Hp = photo_size
-        full = np.full((478, 2), np.nan)
-        full[self.valid] = self.Q[:, :2]
+        full = self.photo_full[:, :2]   # alle fotopunkter, ogsa de som ikke fantes pa modellen
         oval = np.array([full[i] for i in FACE_OVAL if not np.isnan(full[i, 0])])
         top = full[10]
         eye_y = np.nanmean(full[[33, 263], 1])
