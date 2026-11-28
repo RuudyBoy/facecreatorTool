@@ -31,37 +31,90 @@ def open_photo(path) -> Image.Image:
 
 
 class Panel:
-    """Et lerret som viser et bilde og lar deg klikke/dra landemerker."""
+    """Et lerret som viser et bilde og lar deg klikke/dra landemerker.
+
+    Mus: venstreklikk = sett punkt / dra punkt, hjul = zoom,
+    hoyre knapp + dra = flytt bildet, hoyreklikk (uten a dra) = angre siste punkt.
+    """
 
     def __init__(self, app, parent, title, color, names, rotatable=False):
         self.app, self.color, self.names = app, color, names
         frame = ttk.LabelFrame(parent, text=title)
         frame.pack(side=tk.LEFT, padx=4, pady=4)
-        self.canvas = tk.Canvas(frame, width=VIEW, height=VIEW, bg="#222")
+        self.canvas = tk.Canvas(frame, width=VIEW, height=VIEW, bg="#222", cursor="crosshair")
         self.canvas.pack()
         self.rotation = 0  # antall kvart-omdreininger mot klokka
+        bar = ttk.Frame(frame)
+        bar.pack(fill=tk.X)
+        ttk.Button(bar, text="+", width=3, command=lambda: self.zoom_at(VIEW / 2, VIEW / 2, 1.5)).pack(side=tk.LEFT)
+        ttk.Button(bar, text="-", width=3, command=lambda: self.zoom_at(VIEW / 2, VIEW / 2, 1 / 1.5)).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Hele", width=5, command=self.fit).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Angre", width=6, command=self.undo).pack(side=tk.LEFT, padx=2)
         if rotatable:
-            bar = ttk.Frame(frame)
-            bar.pack(fill=tk.X)
             ttk.Button(bar, text="Roter venstre", command=lambda: self.rotate(1)).pack(side=tk.LEFT, padx=2)
             ttk.Button(bar, text="Roter hoyre", command=lambda: self.rotate(-1)).pack(side=tk.LEFT, padx=2)
-            ttk.Label(bar, text="(nullstiller punktene)").pack(side=tk.LEFT, padx=4)
         self.img: Image.Image | None = None
-        self.scale = 1.0
+        self.base = 1.0      # skala nar hele bildet vises
+        self.zoom = 1.0
+        self.off = [0.0, 0.0]  # bildekoordinat i ovre venstre hjorne
         self.pts: list[list[float]] = []
+        self.highlight: int | None = None  # punkt som skal markeres (veiledning)
+        self.show_pts = True
         self.drag = None
-        self.canvas.bind("<Button-1>", self.on_click)
-        self.canvas.bind("<B1-Motion>", self.on_drag)
-        self.canvas.bind("<ButtonRelease-1>", lambda e: setattr(self, "drag", None))
-        self.canvas.bind("<Button-3>", self.on_right)
+        self._pan = None
+        c = self.canvas
+        c.bind("<Button-1>", self.on_click)
+        c.bind("<B1-Motion>", self.on_drag)
+        c.bind("<ButtonRelease-1>", lambda e: setattr(self, "drag", None))
+        c.bind("<Button-3>", self.on_right_down)
+        c.bind("<B3-Motion>", self.on_right_drag)
+        c.bind("<ButtonRelease-3>", self.on_right_up)
+        c.bind("<Button-2>", self.on_right_down)
+        c.bind("<B2-Motion>", self.on_right_drag)
+        c.bind("<MouseWheel>", lambda e: self.zoom_at(e.x, e.y, 1.25 if e.delta > 0 else 0.8))
+        c.bind("<Button-4>", lambda e: self.zoom_at(e.x, e.y, 1.25))   # Linux
+        c.bind("<Button-5>", lambda e: self.zoom_at(e.x, e.y, 0.8))
+
+    # ---- koordinater ----
+    @property
+    def scale(self):
+        return self.base * self.zoom
+
+    def to_canvas(self, x, y):
+        return (x - self.off[0]) * self.scale, (y - self.off[1]) * self.scale
+
+    def to_image(self, cx, cy):
+        return cx / self.scale + self.off[0], cy / self.scale + self.off[1]
+
+    def fit(self):
+        if self.img is None:
+            return
+        self.base = VIEW / max(self.img.size)
+        self.zoom = 1.0
+        self.off = [0.0, 0.0]
+        self.redraw()
+
+    def zoom_at(self, cx, cy, factor):
+        if self.img is None:
+            return
+        ix, iy = self.to_image(cx, cy)
+        self.zoom = min(20.0, max(1.0, self.zoom * factor))
+        self.off = [ix - cx / self.scale, iy - cy / self.scale]
+        self._clamp()
+        self.redraw()
+
+    def _clamp(self):
+        w, h = self.img.size
+        vis = VIEW / self.scale
+        self.off[0] = min(max(self.off[0], 0.0), max(0.0, w - vis))
+        self.off[1] = min(max(self.off[1], 0.0), max(0.0, h - vis))
 
     def rotate(self, quarter_turns):
         if self.img is None:
             return
         self.rotation = (self.rotation + quarter_turns) % 4
-        self.img = self.img.rotate(90 * quarter_turns, expand=True)
         self.pts = []
-        self.set_image(self.img)
+        self.set_image(self.img.rotate(90 * quarter_turns, expand=True))
         self.app.update_hint()
 
     @property
@@ -70,8 +123,7 @@ class Panel:
 
     def set_image(self, img: Image.Image):
         self.img = img
-        self.scale = VIEW / max(img.size)
-        self.redraw()
+        self.fit()
 
     def redraw(self):
         c = self.canvas
@@ -79,19 +131,33 @@ class Panel:
         if self.img is None:
             c.create_text(VIEW / 2, VIEW / 2, text="Ingen bilde lastet", fill="#aaa")
             return
-        w, h = self.img.size
-        shown = self.img.convert("RGB").resize((int(w * self.scale), int(h * self.scale)))
-        self._tk = ImageTk.PhotoImage(shown)
-        c.create_image(0, 0, anchor="nw", image=self._tk)
-        for i, (x, y) in enumerate(self.pts):
-            sx, sy = x * self.scale, y * self.scale
-            c.create_oval(sx - 4, sy - 4, sx + 4, sy + 4, outline="white", fill=self.color)
-            c.create_text(sx + 9, sy - 9, text=str(i + 1), fill="yellow", font=("Arial", 9, "bold"))
+        vis = VIEW / self.scale
+        box = (int(self.off[0]), int(self.off[1]),
+               int(min(self.img.width, self.off[0] + vis + 1)), int(min(self.img.height, self.off[1] + vis + 1)))
+        crop = self.img.crop(box).convert("RGB")
+        sx0, sy0 = self.to_canvas(box[0], box[1])
+        size = (max(1, int((box[2] - box[0]) * self.scale)), max(1, int((box[3] - box[1]) * self.scale)))
+        self._tk = ImageTk.PhotoImage(crop.resize(size, Image.BILINEAR if self.zoom > 2 else Image.LANCZOS))
+        c.create_image(sx0, sy0, anchor="nw", image=self._tk)
+        r = 4 + min(4, self.zoom / 2)
+        for i, (x, y) in enumerate(self.pts if self.show_pts else []):
+            sx, sy = self.to_canvas(x, y)
+            c.create_line(sx - r - 3, sy, sx + r + 3, sy, fill="white")
+            c.create_line(sx, sy - r - 3, sx, sy + r + 3, fill="white")
+            c.create_oval(sx - r, sy - r, sx + r, sy + r, outline=self.color, width=2)
+            c.create_text(sx + r + 6, sy - r - 4, text=str(i + 1), fill="yellow", font=("Arial", 9, "bold"))
+        if self.show_pts and self.highlight is not None and self.highlight < len(self.pts):
+            sx, sy = self.to_canvas(*self.pts[self.highlight])
+            c.create_oval(sx - 16, sy - 16, sx + 16, sy + 16, outline="#ff0", width=3)
+            c.create_text(sx, sy - 26, text="her", fill="#ff0", font=("Arial", 10, "bold"))
+        if self.zoom > 1.01:
+            c.create_text(6, VIEW - 8, anchor="w", text=f"zoom {self.zoom:.1f}x", fill="#ff0")
 
     def _nearest(self, ex, ey):
         best, bd = None, 12 ** 2
         for i, (x, y) in enumerate(self.pts):
-            d = (x * self.scale - ex) ** 2 + (y * self.scale - ey) ** 2
+            sx, sy = self.to_canvas(x, y)
+            d = (sx - ex) ** 2 + (sy - ey) ** 2
             if d < bd:
                 best, bd = i, d
         return best
@@ -104,17 +170,35 @@ class Panel:
             self.drag = i
             return
         if not self.done:
-            self.pts.append([e.x / self.scale, e.y / self.scale])
+            self.pts.append(list(self.to_image(e.x, e.y)))
             self.redraw()
             self.app.update_hint()
 
     def on_drag(self, e):
         if self.drag is not None:
-            self.pts[self.drag] = [e.x / self.scale, e.y / self.scale]
+            self.pts[self.drag] = list(self.to_image(e.x, e.y))
             self.redraw()
 
-    def on_right(self, _e):
-        """Hoyreklikk = angre siste punkt."""
+    def on_right_down(self, e):
+        self._pan = (e.x, e.y, list(self.off), False)
+
+    def on_right_drag(self, e):
+        if self._pan is None or self.img is None:
+            return
+        x0, y0, off0, _ = self._pan
+        if abs(e.x - x0) + abs(e.y - y0) > 4:
+            self._pan = (x0, y0, off0, True)
+            self.off = [off0[0] - (e.x - x0) / self.scale, off0[1] - (e.y - y0) / self.scale]
+            self._clamp()
+            self.redraw()
+
+    def on_right_up(self, _e):
+        moved = self._pan[3] if self._pan else False
+        self._pan = None
+        if not moved:
+            self.undo()
+
+    def undo(self):
         if self.pts:
             self.pts.pop()
             self.redraw()
@@ -174,16 +258,22 @@ class App:
         # innstillinger - hodeform
         so = ttk.LabelFrame(root, text="Hodeform")
         so.pack(fill=tk.X, padx=6, pady=2)
-        self.shape_strength = tk.DoubleVar(value=1.0)
-        self.shape_radius = tk.DoubleVar(value=0.035)
+        d = shape.ShapeSettings()
+        self.shape_strength = tk.DoubleVar(value=d.strength)
+        self.shape_radius = tk.DoubleVar(value=d.radius)
+        self.shape_smoothing = tk.DoubleVar(value=d.smoothing)
+        self.shape_max = tk.DoubleVar(value=d.max_move_mm)
         self.make_shape = tk.BooleanVar(value=True)
         self.affect_hair = tk.BooleanVar(value=True)
+        self.symmetric = tk.BooleanVar(value=d.symmetric)
         ttk.Checkbutton(so, text="Endre hodeform", variable=self.make_shape).pack(side=tk.LEFT, padx=4)
-        ttk.Label(so, text="Styrke").pack(side=tk.LEFT)
-        ttk.Scale(so, from_=0, to=1.5, variable=self.shape_strength, length=150).pack(side=tk.LEFT, padx=4)
-        ttk.Label(so, text="Mykhet").pack(side=tk.LEFT)
-        ttk.Scale(so, from_=0.02, to=0.06, variable=self.shape_radius, length=150).pack(side=tk.LEFT, padx=4)
+        for label, var, lo, hi in (("Styrke", self.shape_strength, 0, 1.5), ("Mykhet", self.shape_radius, 0.02, 0.06),
+                                   ("Glatting", self.shape_smoothing, 0, 1), ("Maks mm", self.shape_max, 3, 20)):
+            ttk.Label(so, text=label).pack(side=tk.LEFT)
+            ttk.Scale(so, from_=lo, to=hi, variable=var, length=110).pack(side=tk.LEFT, padx=4)
+        ttk.Checkbutton(so, text="Symmetrisk", variable=self.symmetric).pack(side=tk.LEFT, padx=4)
         ttk.Checkbutton(so, text="Haret folger hodet", variable=self.affect_hair).pack(side=tk.LEFT, padx=4)
+        ttk.Button(so, text="Forhandsvis hodeform", command=self.preview_shape).pack(side=tk.LEFT, padx=6)
 
         bottom = ttk.Frame(root)
         bottom.pack(fill=tk.X, padx=6, pady=6)
@@ -198,11 +288,17 @@ class App:
 
     # ---------------- hjelpere ----------------
     def update_hint(self):
+        # vis pa templaten hvor neste punkt i forfra-bildet hører hjemme
+        hl = len(self.photo.pts) if (self.photo.img is not None and not self.photo.done) else None
+        if self.tmpl.highlight != hl:
+            self.tmpl.highlight = hl
+            self.tmpl.redraw()
         for name, panel in (("FOTO FORFRA", self.photo), ("PROFILFOTO", self.side), ("TEMPLATE", self.tmpl)):
             n = len(panel.pts)
             if panel.img is not None and not panel.done:
-                self.hint.set(f"Klikk i {name}: punkt {n + 1}/{len(panel.names)} - {panel.names[n]}"
-                              "   (dra for a flytte, hoyreklikk = angre)")
+                extra = "  (se gul ring i templaten)" if panel is self.photo else ""
+                self.hint.set(f"Klikk i {name}: punkt {n + 1}/{len(panel.names)} - {panel.names[n]}{extra}"
+                              "   | hjul = zoom, hoyre knapp+dra = flytt bilde, hoyreklikk = angre")
                 return
         if self.photo.img is None or self.template_img is None:
             self.hint.set("Last inn foto forfra (og gjerne fra siden) og en template for a starte.")
@@ -218,7 +314,9 @@ class App:
 
     def shape_settings(self) -> shape.ShapeSettings:
         return shape.ShapeSettings(strength=self.shape_strength.get(), radius=self.shape_radius.get(),
-                                   use_side=self.side.done, affect_hair=self.affect_hair.get())
+                                   use_side=self.side.done, affect_hair=self.affect_hair.get(),
+                                   symmetric=self.symmetric.get(), smoothing=self.shape_smoothing.get(),
+                                   max_move_mm=self.shape_max.get())
 
     # ---------------- handlinger ----------------
     def load_photo(self, path=None):
@@ -254,6 +352,7 @@ class App:
 
     def show_template(self):
         if self.template_img is not None:
+            self.tmpl.show_pts = True
             self.tmpl.set_image(self.template_img)
 
     def reset_pts(self):
@@ -270,7 +369,7 @@ class App:
     def load_tpts(self):
         p = filedialog.askopenfilename(filetypes=[("JSON", "*.json")])
         if p:
-            self.tmpl.pts = fc.load_template_points(p)
+            self.tmpl.pts = fc.pad_template_points(fc.load_template_points(p))
             self.tmpl.redraw(); self.update_hint()
 
     def save_project(self):
@@ -294,14 +393,18 @@ class App:
         for panel, rot in ((self.photo, pr.photo_rotation), (self.side, pr.side_rotation)):
             if panel.img is not None and rot:
                 panel.rotate(rot)
-        self.photo.pts, self.tmpl.pts, self.side.pts = pr.photo_pts, pr.template_pts, pr.side_pts
+        self.photo.pts, self.tmpl.pts, self.side.pts = pr.photo_pts, fc.pad_template_points(pr.template_pts), pr.side_pts
         self.pid.set(pr.player_id)
         for k in self.vars:
             self.vars[k].set(getattr(pr.settings, k))
         self.color_mode.set(pr.settings.color_mode)
         if pr.shape:
-            self.shape_strength.set(pr.shape.get("strength", 1.0))
-            self.shape_radius.set(pr.shape.get("radius", 0.035))
+            d = shape.ShapeSettings()
+            self.shape_strength.set(pr.shape.get("strength", d.strength))
+            self.shape_radius.set(pr.shape.get("radius", d.radius))
+            self.shape_smoothing.set(pr.shape.get("smoothing", d.smoothing))
+            self.shape_max.set(pr.shape.get("max_move_mm", d.max_move_mm))
+            self.symmetric.set(pr.shape.get("symmetric", d.symmetric))
             self.affect_hair.set(pr.shape.get("affect_hair", True))
         for x in (self.photo, self.side, self.tmpl):
             x.redraw()
@@ -317,10 +420,48 @@ class App:
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil", str(e))
             return False
+        self.tmpl.show_pts = True
         self.tmpl.set_image(self.result)
         return True
 
+    def point_warnings(self) -> list[str]:
+        w = []
+        if self.photo.done:
+            w += shape.check_front_points(self.photo.pts)
+        if self.side.done:
+            w += shape.check_side_points(self.side.pts)
+        return w
+
+    def preview_shape(self):
+        if not self.photo.done or self.template_img is None:
+            messagebox.showerror("Mangler", "Sett alle 18 punkter forfra og last template forst.")
+            return
+        src = fc.template_player_dir(self.template_path)
+        fpk = src / "#Win" / "face.fpk" if src else None
+        if fpk is None or not fpk.exists():
+            messagebox.showerror("Mangler", "Fant ikke #Win\\face.fpk ved templaten.")
+            return
+        import fmdl
+        try:
+            fm = fmdl.Fmdl(fmdl.fpk_read(fpk, "face_high.fmdl"))
+            field, _, _ = shape.build_field(fm, self.tmpl.pts, self.photo.pts,
+                                            self.side.pts if self.side.done else None, self.shape_settings())
+            img = shape.preview_image(fm, field, VIEW)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Feil", str(e))
+            return
+        self.tmpl.highlight = None
+        self.tmpl.show_pts = False
+        self.tmpl.set_image(img)
+        warn = self.point_warnings()
+        if warn:
+            messagebox.showwarning("Sjekk punktene", "\n".join(warn))
+
     def export(self):
+        warn = self.point_warnings()
+        if warn and not messagebox.askyesno(
+                "Sjekk punktene", "Noen punkter ser feil ut:\n\n" + "\n".join(warn) + "\n\nEksportere likevel?"):
+            return
         if not self.preview():
             return
         out = filedialog.askdirectory(title="Velg mappe for eksport (f.eks. et tomt arbeidsmappe)")

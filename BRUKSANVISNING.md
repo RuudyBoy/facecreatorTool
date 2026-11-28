@@ -1,4 +1,4 @@
-# Facecreator for Football Life 27 – versjon 0.2
+# Facecreator for Football Life 27 – versjon 0.3
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
@@ -7,17 +7,22 @@ Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer treng
 2. Dobbeltklikk `start.bat`. Den installerer Pillow/numpy og starter programmet.
 
 ## Bilder du trenger
-- **Forfra**: rett forfra, jevnt lys, nøytralt uttrykk, munnen lukket, 800 px eller mer.
+- **Forfra**: rett forfra, kameraet i øyehøyde, jevnt lys uten skygger, nøytralt uttrykk, munnen lukket.
+  Stå 1,5–2 m unna og zoom litt inn (ikke ta bildet tett på – da blir nesen for stor og ansiktet «dratt ut»).
 - **Fra siden** (valgfritt, men gir riktig nese/hake/panne-profil): helt i profil, samme person, samme uttrykk.
 
 ## Slik lager du et ansikt
-1. **Foto forfra**: klikk de 18 punktene (teksten øverst sier hvilket som er neste). Dra for å justere, høyreklikk for å angre.
+1. **Foto forfra**: klikk de 22 punktene. Teksten øverst sier hvilket som er neste, og en **gul ring i templaten** viser hvor punktet sitter på spillets tekstur.
+   - **Musehjul** = zoom, **høyre knapp + dra** = flytt bildet, **høyreklikk** = angre. Knappene + / − / Hele / Angre under bildet gjør det samme.
+   - Øyelokk-punktene (19–22) settes på **kanten av øyelokket mot øyet**, midt på. De sørger for at øynene på teksturen treffer øynene i modellen.
 2. **Foto fra siden**: klikk 8 punkter (panne, neserot, nesetupp, overleppe, underleppe, hake, ytre øyekrok, kjeve under øret). Det spiller ingen rolle om personen ser mot høyre eller venstre.
 3. **Template**: velg `face_bsm_alp.dds` i mappen til en eksisterende spiller med lignende hode, f.eks.
    `...\face\real\14083\sourceimages\#windx11\face_bsm_alp.dds`.
    Punktene i teksturen fylles inn automatisk (standard PES21-layout). Juster dem om nødvendig.
 4. **Forhåndsvis tekstur**. Juster blanding, myk kant, kant-utjevning og hudtone.
-5. **Hodeform**: «Styrke» (1,0 = som på bildene) og «Mykhet» (hvor bredt endringen spres). «Håret følger hodet» flytter håret sammen med hodet.
+5. **Hodeform**: trykk **Forhåndsvis hodeform** før du eksporterer. Den viser hodet forfra og fra siden, farget etter hvor mye det er endret (blå = uendret, rød = 10 mm eller mer).
+   - «Styrke» (0,7 er standard), «Mykhet» (hvor bredt endringen spres), «Glatting» (demper klikk-unøyaktighet), «Maks mm» (sikkerhetsgrense), «Symmetrisk» (gjør venstre og høyre side like – anbefalt).
+   - Programmet sjekker punktene (rekkefølge, venstre/høyre, skjevt bilde) og advarer før eksport.
 6. Skriv **spiller-ID** og trykk **Eksporter spillermappe**. Velg en tom arbeidsmappe.
 
 ## Hva du får

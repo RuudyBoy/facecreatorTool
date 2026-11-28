@@ -43,6 +43,10 @@ LANDMARKS = [
     "Hakespiss",
     "Venstre kjeve (under ore)",
     "Hoyre kjeve (under ore)",
+    "Venstre oye - overlokk midt (kanten mot oyet)",
+    "Venstre oye - underlokk midt (kanten mot oyet)",
+    "Hoyre oye - overlokk midt (kanten mot oyet)",
+    "Hoyre oye - underlokk midt (kanten mot oyet)",
 ]
 N_LANDMARKS = len(LANDMARKS)
 
@@ -279,6 +283,15 @@ def load_template_points(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))["template_pts"]
 
 
+def pad_template_points(pts):
+    """Eldre punktfiler (18 punkter) fylles ut med standardpunkter for oyelokkene."""
+    pts = [list(p) for p in pts]
+    if len(pts) < N_LANDMARKS:
+        default = load_template_points(Path(__file__).with_name("default_template_points_pes21.json"))
+        pts += default[len(pts):N_LANDMARKS]
+    return pts
+
+
 def load_rgba(path: str) -> Image.Image:
     return Image.open(path).convert("RGBA")
 
@@ -405,7 +418,7 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     if (src / "#Win" / "face.fpkd").exists():
         shutil.copy2(src / "#Win" / "face.fpkd", dst / "#Win" / "face.fpkd")
     files["fpk"] = str(fpk_out)
-    if not front_pts or len(front_pts) != N_LANDMARKS:
+    if not front_pts or len(front_pts) < 18:
         return files
     s = shape_settings or shape_mod.ShapeSettings()
     tp = template_pts or shape_mod.load_template_pts()

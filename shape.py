@@ -42,12 +42,20 @@ FACE_MESH = 2          # hudmeshen i face_high.fmdl (UV 0.1-0.9)
 RIGID_MESHES = {1, 3}  # oyeepler
 
 
+# Speilpar (venstre, hoyre) og midtpunkter i facecore.LANDMARKS
+MIRROR_PAIRS = [(1, 2), (3, 6), (4, 5), (9, 10), (11, 12), (16, 17)]
+MIDLINE = [0, 7, 8, 13, 14, 15]
+
+
 @dataclass
 class ShapeSettings:
-    strength: float = 1.0      # 0..1.5 hvor mye av forskjellen som brukes
+    strength: float = 0.7      # 0..1.5 hvor mye av forskjellen som brukes
     radius: float = 0.035      # RBF-radius i meter (storre = mykere)
     use_side: bool = True
     affect_hair: bool = True
+    symmetric: bool = True     # gjor ansiktet symmetrisk (fjerner mye klikk-stoy)
+    smoothing: float = 0.4     # 0..1 glatting (0 = treffer punktene eksakt, men kan bule ut)
+    max_move_mm: float = 12.0  # sikkerhetsgrense per landemerke
 
 
 # ---------------------------------------------------------------------------
@@ -76,8 +84,11 @@ def uv_to_3d(fm: Fmdl, mesh_index: int, uv_pts: np.ndarray) -> np.ndarray:
     return np.array(out)
 
 
+SHAPE_LANDMARKS = 18  # oyelokk-punktene (18-21) brukes bare til teksturen
+
+
 def model_landmarks(fm: Fmdl, template_pts_px, tex_size=(1024, 1024)) -> np.ndarray:
-    uvp = np.array(template_pts_px, float) / np.array(tex_size, float)
+    uvp = np.array(template_pts_px, float)[:SHAPE_LANDMARKS] / np.array(tex_size, float)
     return uv_to_3d(fm, FACE_MESH, uvp)
 
 
@@ -151,14 +162,42 @@ def anchors(fm: Fmdl, model_lm: np.ndarray, n=60) -> np.ndarray:
     return sel
 
 
+def symmetrize(disp: np.ndarray) -> np.ndarray:
+    d = disp.copy()
+    for a, b in MIRROR_PAIRS:
+        mx = 0.5 * (d[a, 0] - d[b, 0])
+        myz = 0.5 * (d[a, 1:] + d[b, 1:])
+        d[a, 0], d[b, 0] = mx, -mx
+        d[a, 1:], d[b, 1:] = myz, myz
+    d[MIDLINE, 0] = 0.0
+    return d
+
+
+def clamp_disp(disp: np.ndarray, max_m: float) -> np.ndarray:
+    n = np.linalg.norm(disp, axis=1, keepdims=True)
+    return disp * np.minimum(1.0, max_m / (n + 1e-12))
+
+
 def build_field(fm_face: Fmdl, template_pts_px, front_px, side_px, s: ShapeSettings):
     lm = model_landmarks(fm_face, template_pts_px)
-    tgt, _ = target_landmarks(lm, front_px, side_px if s.use_side else None)
-    disp = (tgt - lm) * s.strength
+    tgt, _ = target_landmarks(lm, list(front_px)[:SHAPE_LANDMARKS], side_px if s.use_side else None)
+    disp = tgt - lm
+    if s.symmetric:
+        disp = symmetrize(disp)
+    disp = clamp_disp(disp * s.strength, s.max_move_mm / 1000.0)
     anc = anchors(fm_face, lm)
     centers = np.vstack([lm, anc])
     d = np.vstack([disp, np.zeros_like(anc)])
-    return RBF(centers, d, s.radius), lm, tgt
+    # regularisering: glatter i stedet for a tvinge feltet gjennom hvert punkt
+    reg = 1e-6 + 2.0 * s.smoothing
+    field = RBF(centers, d, s.radius, reg=reg)
+    # siste sikkerhetsnett: feltet skal aldri flytte noe mer enn grensen
+    probe = np.vstack([fm_face.positions(m) for m in fm_face.meshes if m.vertex_count > 0])
+    peak = np.linalg.norm(field(probe), axis=1).max()
+    limit = s.max_move_mm / 1000.0
+    if peak > limit:
+        field.w *= limit / peak
+    return field, lm, lm + d[:len(lm)]
 
 
 def apply_field(fm: Fmdl, field: RBF, rigid=frozenset()):
@@ -200,3 +239,98 @@ def export_obj(fm: Fmdl, path, texture_name="face_bsm_alp.png", meshes=None):
 def load_template_pts(app_dir=None):
     p = Path(app_dir or Path(__file__).parent) / "default_template_points_pes21.json"
     return json.loads(p.read_text())["template_pts"]
+
+
+def preview_image(fm_face: Fmdl, field: RBF, size=440):
+    """Ny form forfra og fra siden, farget etter hvor mye den er flyttet
+    (bla = uendret, rod = 10 mm eller mer). Gra strek = original kontur."""
+    from PIL import Image, ImageDraw
+    m = fm_face.meshes[FACE_MESH]
+    p0 = fm_face.positions(m)
+    dv = field(p0)
+    p1 = p0 + dv
+    mag = np.linalg.norm(dv, axis=1) * 1000.0
+    faces = fm_face.faces(m)
+    im = Image.new("RGB", (size, size), "white")
+    d = ImageDraw.Draw(im)
+    half = size // 2
+    cy = (p0[:, 1].min() + p0[:, 1].max()) / 2
+    zc = (p0[:, 2].min() + p0[:, 2].max()) / 2
+    sc = min(size * 0.85 / (p0[:, 1].max() - p0[:, 1].min()),
+             half * 0.85 / (p0[:, 2].max() - p0[:, 2].min()),
+             half * 0.85 / (p0[:, 0].max() - p0[:, 0].min()))
+    views = ((0, 0.0, half / 2, 2), (2, zc, half + half / 2, 0))  # (akse, senter, x-offset, dybdeakse)
+    for ax, c0, ox, depth_ax in views:
+        def proj(pts):
+            return (pts[:, ax] - c0) * sc + ox, size / 2 - (pts[:, 1] - cy) * sc
+        xs, ys = proj(p1)
+        # tegn bakerst forst
+        depth = p1[faces, depth_ax].mean(1) * (1 if ax == 0 else 1)
+        if ax == 2:
+            depth = -np.abs(p1[faces, 0].mean(1))  # fra siden: midten sist
+        for fi in np.argsort(depth):
+            f = faces[fi]
+            t = min(1.0, mag[f].mean() / 10.0)
+            col = (int(60 + 195 * t), int(110 * (1 - t) + 40), int(220 * (1 - t) + 30))
+            d.polygon([(xs[i], ys[i]) for i in f], fill=col)
+        # original kontur (kanter som bare har en trekant) i gratt
+        xs0, ys0 = proj(p0)
+        edges = {}
+        for f in faces:
+            for e in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
+                k = tuple(sorted(e))
+                edges[k] = edges.get(k, 0) + 1
+        for (i, j), c in edges.items():
+            if c == 1:
+                d.line([(xs0[i], ys0[i]), (xs0[j], ys0[j])], fill=(90, 90, 90), width=1)
+    d.text((8, 6), "Forfra", fill="black")
+    d.text((half + 8, 6), "Fra siden", fill="black")
+    d.text((8, size - 30), f"Storste flytting: {mag.max():.1f} mm", fill="black")
+    d.text((8, size - 16), "bla = uendret, rod = 10 mm+", fill="black")
+    return im
+
+
+# Sjekk av klikkede punkter -------------------------------------------------
+def check_front_points(pts) -> list[str]:
+    """Enkle tester som fanger de vanligste klikkfeilene (feil rekkefolge / side)."""
+    p = np.array(pts, float)
+    warn = []
+    def left(a, b, what):
+        if not p[a, 0] < p[b, 0]:
+            warn.append(f"{what}: punkt {a + 1} skal vaere til venstre for punkt {b + 1}.")
+    def above(a, b, what):
+        if not p[a, 1] < p[b, 1]:
+            warn.append(f"{what}: punkt {a + 1} skal vaere over punkt {b + 1}.")
+    left(1, 2, "Oyenbryn"); left(3, 4, "Venstre oye"); left(4, 5, "Oyne"); left(5, 6, "Hoyre oye")
+    left(9, 10, "Neseborr"); left(11, 12, "Munnviker"); left(16, 17, "Kjeve")
+    above(0, 7, "Panne/neserot"); above(7, 8, "Neserot/nesetupp"); above(8, 13, "Nese/overleppe")
+    above(13, 14, "Lepper"); above(14, 15, "Underleppe/hake")
+    for a in (3, 6):
+        above(1 if a == 3 else 2, a, "Bryn over oye")
+    if len(p) >= 22:
+        above(18, 19, "Venstre oyelokk"); above(20, 21, "Hoyre oyelokk")
+        above(1, 18, "Bryn over overlokk"); above(2, 20, "Bryn over overlokk")
+    eye_w = np.linalg.norm(p[6] - p[3])
+    if eye_w > 0:
+        # ansikt rett forfra: nesetuppen omtrent midt mellom oynene
+        mid = (p[4, 0] + p[5, 0]) / 2
+        if abs(p[8, 0] - mid) > 0.18 * eye_w:
+            warn.append("Nesetuppen er langt fra midten - er bildet tatt rett forfra?")
+        if abs(p[3, 1] - p[6, 1]) > 0.25 * eye_w:
+            warn.append("Oynene er pa veldig ulik hoyde - hodet er kanskje skjevt.")
+    return warn
+
+
+def check_side_points(pts) -> list[str]:
+    p = np.array(pts, float)
+    warn = []
+    order = [0, 1, 2, 3, 4, 5]  # panne, neserot, nesetupp, overleppe, underleppe, hake: ovenfra og ned
+    for a, b in zip(order, order[1:]):
+        if not p[a, 1] < p[b, 1]:
+            warn.append(f"Profil: punkt {a + 1} skal vaere over punkt {b + 1}.")
+    facing = np.sign(p[2, 0] - p[7, 0])
+    if facing == 0 or np.sign(p[2, 0] - p[1, 0]) != facing:
+        warn.append("Profil: nesetuppen skal stikke lengst frem (punkt 3).")
+    if np.sign(p[2, 0] - p[6, 0]) != facing:
+        warn.append("Profil: ytre oyekrok (punkt 7) skal vaere bak nesetuppen.")
+    return warn
