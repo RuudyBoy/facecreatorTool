@@ -6,6 +6,7 @@ Krever: pip install pillow numpy
 """
 from __future__ import annotations
 
+import json
 import os
 import tkinter as tk
 from dataclasses import asdict
@@ -18,6 +19,7 @@ from PIL import Image, ImageOps, ImageTk
 import autopoints
 import facecore as fc
 import shape
+import templates
 
 VIEW = 440  # storrelse pa hvert lerret i piksler
 
@@ -221,7 +223,9 @@ class App:
         top.pack(fill=tk.X, padx=6, pady=4)
         for txt, cmd in [("1. Foto forfra", self.load_photo),
                          ("2. Foto fra siden", self.load_side),
-                         ("3. Template (face_bsm_alp.dds)", self.load_template),
+                         ("3. Template (face_bsm_alp)", self.load_template),
+                         ("Finn beste mal...", self.find_best_template),
+                         ("Lagre som egen mal", self.save_own_template),
                          ("Lagre prosjekt", self.save_project),
                          ("Apne prosjekt", self.open_project),
                          ("Lagre template-punkter", self.save_tpts),
@@ -246,7 +250,8 @@ class App:
         sliders = [("blend", "Blanding", 0, 1, 1.0), ("feather", "Myk kant", 0, 80, 35),
                    ("shrink", "Krymp maske", 0, 40, 6), ("color_amount", "Fargematch", 0, 1, 0.85),
                    ("brightness", "Lysstyrke", -0.3, 0.3, 0.0), ("contrast", "Kontrast", 0.5, 1.5, 1.0),
-                   ("saturation", "Metning", 0, 2, 1.0), ("edge_fix", "Kant-utjevning", 0, 1, 0.8)]
+                   ("saturation", "Metning", 0, 2, 1.0), ("edge_fix", "Kant-utjevning", 0, 1, 0.8),
+                   ("neutralize", "Noytraliser mal", 0, 1, 0.5)]
         for i, (key, label, lo, hi, val) in enumerate(sliders):
             v = tk.DoubleVar(value=val)
             self.vars[key] = v
@@ -254,7 +259,7 @@ class App:
             ttk.Scale(opts, from_=lo, to=hi, variable=v, length=150).grid(row=i // 4, column=(i % 4) * 2 + 1)
         self.color_mode = tk.StringVar(value="template_to_photo")
         cm = ttk.Frame(opts)
-        cm.grid(row=2, column=0, columnspan=8, sticky="w")
+        cm.grid(row=3, column=0, columnspan=8, sticky="w")
         for txt, val in [("Template -> foto-hudtone (hals/orer folger med)", "template_to_photo"),
                          ("Foto -> template-hudtone", "photo_to_template"),
                          ("Ingen fargematch", "none")]:
@@ -329,7 +334,7 @@ class App:
         return fc.Settings(blend=v["blend"], feather=int(v["feather"]), shrink=int(v["shrink"]),
                            color_mode=self.color_mode.get(), color_amount=v["color_amount"],
                            brightness=v["brightness"], contrast=v["contrast"], saturation=v["saturation"],
-                           edge_fix=v["edge_fix"])
+                           edge_fix=v["edge_fix"], neutralize=v["neutralize"])
 
     def shape_settings(self) -> shape.ShapeSettings:
         return shape.ShapeSettings(strength=self.shape_strength.get(), radius=self.shape_radius.get(),
@@ -356,7 +361,7 @@ class App:
             self.update_hint()
 
     def load_template(self, path=None):
-        path = path or filedialog.askopenfilename(filetypes=[("Tekstur", "*.dds *.png *.tga *.bmp")])
+        path = path or filedialog.askopenfilename(filetypes=[("Tekstur", "*.ftex *.dds *.png *.tga *.bmp")])
         if path:
             self.template_path = path
             self.template_img = fc.load_rgba(path)
@@ -424,7 +429,7 @@ class App:
         path = find(pr.side_path, "profilbildet", imgs)
         if path:
             self.load_side(path)
-        path = find(pr.template_path, "template (face_bsm_alp.dds)", [("Tekstur", "*.dds *.png")])
+        path = find(pr.template_path, "template (face_bsm_alp)", [("Tekstur", "*.ftex *.dds *.png")])
         if path:
             self.load_template(path)
         for panel, rot in ((self.photo, pr.photo_rotation), (self.side, pr.side_rotation)):
@@ -433,7 +438,7 @@ class App:
         self.photo.pts, self.tmpl.pts, self.side.pts = pr.photo_pts, fc.pad_template_points(pr.template_pts), pr.side_pts
         self.pid.set(pr.player_id)
         for k in self.vars:
-            self.vars[k].set(getattr(pr.settings, k))
+            self.vars[k].set(getattr(pr.settings, k, self.vars[k].get()))
         self.color_mode.set(pr.settings.color_mode)
         if pr.shape:
             d = shape.ShapeSettings()
@@ -608,14 +613,7 @@ class App:
         if not out:
             return
         try:
-            files = fc.export_player(
-                self.result, self.template_path, out, self.pid.get(),
-                front_pts=self.photo.pts if self.make_shape.get() else None,
-                side_pts=self.side.pts if self.side.done else None,
-                shape_settings=self.shape_settings(), template_pts=self.tmpl.pts,
-                hair_color=self.hair_color if self.hair_on.get() else None,
-                photo_mask=(np.asarray(self.result_mask, dtype=np.float32) / 255.0)
-                if getattr(self, "result_mask", None) is not None else None)
+            files = self._export_to(out)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil ved eksport", str(e))
             return
@@ -630,6 +628,149 @@ class App:
                     pass
         else:
             messagebox.showinfo("Ferdig", msg)
+
+    def _export_to(self, out, player_id=None):
+        return fc.export_player(
+                self.result, self.template_path, out, player_id or self.pid.get(),
+                front_pts=self.photo.pts if self.make_shape.get() else None,
+                side_pts=self.side.pts if self.side.done else None,
+                shape_settings=self.shape_settings(), template_pts=self.tmpl.pts,
+                hair_color=self.hair_color if self.hair_on.get() else None,
+                photo_mask=(np.asarray(self.result_mask, dtype=np.float32) / 255.0)
+                if getattr(self, "result_mask", None) is not None else None)
+
+    # ---------------- malbibliotek ----------------
+    CONFIG = Path(__file__).with_name("facecreator_config.json")
+    DEFAULT_ROOTS = [r"D:\SP Football Life 2027\SiderAddons\livecpk", str(templates.OWN_TEMPLATES)]
+
+    def _config(self) -> dict:
+        try:
+            return json.loads(self.CONFIG.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _save_config(self, d):
+        try:
+            self.CONFIG.write_text(json.dumps(d, indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def find_best_template(self):
+        if self.photo.img is None or not self.photo.done:
+            messagebox.showerror("Mangler", "Sett alle punktene i bildet forfra forst (Auto-punkter gar fint).")
+            return
+        cfg = self._config()
+        roots = cfg.get("template_roots") or list(self.DEFAULT_ROOTS)
+        w = tk.Toplevel(self.root)
+        w.title("Finn beste mal")
+        ttk.Label(w, text="Mapper som skannes etter face-mapper (Faces, Custom Faces, egne maler ...):").pack(
+            anchor="w", padx=6, pady=(6, 0))
+        lb = tk.Listbox(w, height=5, width=90)
+        lb.pack(fill=tk.X, padx=6)
+        for r in roots:
+            lb.insert(tk.END, r)
+        bar = ttk.Frame(w)
+        bar.pack(fill=tk.X, padx=6, pady=4)
+
+        def add():
+            d = filedialog.askdirectory(parent=w, title="Velg mappe med face-mapper")
+            if d:
+                lb.insert(tk.END, d)
+
+        def remove():
+            for i in reversed(lb.curselection()):
+                lb.delete(i)
+
+        ttk.Button(bar, text="Legg til mappe...", command=add).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Fjern valgt", command=remove).pack(side=tk.LEFT, padx=2)
+        status = tk.StringVar(value="Forste skanning kan ta noen minutter. Etterpa gar det fort.")
+        ttk.Label(w, textvariable=status).pack(anchor="w", padx=6)
+        res = ttk.Frame(w)
+        res.pack(padx=6, pady=6)
+        w._thumbs = []
+
+        front = [list(p) for p in self.photo.pts]
+        side = [list(p) for p in self.side.pts] if self.side.done else None
+        skin = templates.photo_skin_color(self.photo.img, front)
+        tpts = self.tmpl.pts if len(self.tmpl.pts) >= 18 else None
+        state = {}
+
+        def worker(rs):
+            try:
+                cands = templates.scan(rs, tpts, progress=lambda i, n: state.update(p=(i, n)))
+                state["result"] = templates.rank(cands, front, side, skin)
+            except Exception as e:  # noqa: BLE001
+                state["error"] = str(e)
+
+        def poll():
+            if not w.winfo_exists():
+                return
+            if "error" in state:
+                status.set("Feil: " + state["error"])
+            elif "result" in state:
+                show(state["result"])
+            else:
+                if "p" in state:
+                    status.set(f"Skanner ... {state['p'][0]}/{state['p'][1]} face-mapper")
+                w.after(200, poll)
+
+        def show(ranked):
+            for c in res.winfo_children():
+                c.destroy()
+            w._thumbs.clear()
+            if not ranked:
+                status.set("Fant ingen face-mapper (<ID>\\#Win\\face.fpk + sourceimages\\#windx11\\face_bsm_alp).")
+                return
+            status.set(f"Fant {len(ranked)} maler. Beste treff forst (lavere tall = likere). Klikk for a bruke.")
+            for i, c in enumerate(ranked[:8]):
+                try:
+                    im = ImageTk.PhotoImage(templates.thumbnail(c))
+                except Exception:  # noqa: BLE001
+                    continue
+                w._thumbs.append(im)
+                f = ttk.Frame(res)
+                f.grid(row=i // 4, column=i % 4, padx=4, pady=4)
+                b = tk.Button(f, image=im, command=lambda c=c: choose(c))
+                b.pack()
+                ttk.Label(f, text=f"{i + 1}. {Path(c.player_dir).name}").pack()
+                ttk.Label(f, text=f"form {c.shape_err:.3f}  hud {c.skin_err:.2f}",
+                          font=("Arial", 8)).pack()
+
+        def choose(c):
+            self.load_template(c.tex_path)
+            status.set(f"Bruker {c.player_dir}. Trykk 4. Forhandsvis tekstur.")
+
+        def start():
+            rs = list(lb.get(0, tk.END))
+            cfg["template_roots"] = rs
+            self._save_config(cfg)
+            state.clear()
+            import threading
+            threading.Thread(target=worker, args=(rs,), daemon=True).start()
+            status.set("Skanner ...")
+            poll()
+
+        ttk.Button(bar, text="Sok", command=start).pack(side=tk.LEFT, padx=12)
+
+    def save_own_template(self):
+        if fc.template_player_dir(self.template_path) is None:
+            messagebox.showerror("Mangler", "Velg en template fra en face-mappe forst.")
+            return
+        if not self.preview():
+            return
+        from tkinter import simpledialog
+        name = simpledialog.askstring("Lagre som egen mal", "Navn pa malen (f.eks. smalt_ansikt):", parent=self.root)
+        if not name:
+            return
+        name = "".join(ch for ch in name if ch.isalnum() or ch in "-_ ").strip() or "mal"
+        out = templates.OWN_TEMPLATES / name
+        try:
+            self._export_to(out, player_id=self.pid.get() or "000000")
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Feil", str(e))
+            return
+        messagebox.showinfo("Lagret", f"Malen er lagret i\n{out}\n\nDen blir med neste gang du bruker "
+                            "Finn beste mal, og du kan apne face_bsm_alp i den som template.")
 
 
 if __name__ == "__main__":

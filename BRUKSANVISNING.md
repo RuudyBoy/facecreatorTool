@@ -1,4 +1,4 @@
-# Facecreator for Football Life 27 – versjon 0.5
+# Facecreator for Football Life 27 – versjon 0.6
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
@@ -14,7 +14,7 @@ Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer treng
 
 ## Raskeste vei
 1. Last bildet forfra og trykk **Auto-punkter** under det. 2. Last profilbildet og trykk **Auto-punkter**.
-3. Last template. 4. Zoom inn og dra punkter som bommer (særlig ytre øyekrok i profil, punkt 7).
+3. Trykk **Finn beste mal...** (eller last en template selv). 4. Zoom inn og dra punkter som bommer (særlig ytre øyekrok i profil, punkt 7).
 5. **Hent fra fotoet** eller **Velg farge...** under Hår. 6. **Forhåndsvis hodeform**, juster med **Sculpt...** 7. Eksporter.
 
 Programmet sjekker punktene automatisk og sier fra hvis noe ser feil ut.
@@ -33,6 +33,17 @@ Programmet sjekker punktene automatisk og sier fra hvis noe ser feil ut.
    - «Styrke» (0,7 er standard), «Mykhet» (hvor bredt endringen spres), «Glatting» (demper klikk-unøyaktighet), «Maks mm» (sikkerhetsgrense), «Symmetrisk» (gjør venstre og høyre side like – anbefalt).
    - Programmet sjekker punktene (rekkefølge, venstre/høyre, skjevt bilde) og advarer før eksport.
 6. Skriv **spiller-ID** og trykk **Eksporter spillermappe**. Velg en tom arbeidsmappe.
+
+## Finn beste mal (nytt i 0.6)
+Ansiktet blir alltid litt likt templaten det bygges på. Derfor kan programmet velge den malen som passer best til bildene dine:
+1. Sett punktene forfra (og gjerne fra siden) først.
+2. Trykk **Finn beste mal...**. Vinduet viser hvilke mapper som skannes. Standard er `D:\SP Football Life 2027\SiderAddons\livecpk` og programmets egen `templates`-mappe. Legg til eller fjern mapper (f.eks. bare «Faces» eller «FL26 Regen Faces» hvis det går tregt).
+3. Trykk **Søk**. Første gang kan det ta noen minutter med mange ansikter. Svaret lagres i `templates_index.json`, så neste søk går på sekunder.
+4. De 8 beste vises med bilde. «form» er hvor ulike ansiktsproporsjonene er (forfra og profil, lavere = likere), «hud» er forskjell i hudfarge. Klikk på en for å bruke den.
+
+**Nøytraliser mal** (under Tekstur) visker ut malens egne rynker, folder og skygger utenfor fotoet, slik at det gamle ansiktet ikke skinner gjennom. 0,5 er standard. Høyt gir et glattere, men litt flatere ansikt.
+
+**Lagre som egen mal**: når du har laget et hode du er fornøyd med (form + sculpt), lagres det som en ny mal i `templates\<navn>`. Den blir med i «Finn beste mal» og kan brukes som utgangspunkt for nye ansikter. Slik kan du bygge opp ditt eget bibliotek, f.eks. «smalt ansikt», «bred kjeve», «lang nese».
 
 ## Sculpt
 «Sculpt...» åpner et vindu med skyveknapper i millimeter: nese frem/tilbake, nesetupp, nesebredde, avstand mellom øynene, bryn, munnbredde, lepper, hake frem, hakelengde, kjevebredde og panne. Slipp knappen for å se endringen i forhåndsvisningen. Sculpt kommer i tillegg til formen fra bildene.

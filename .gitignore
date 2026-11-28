@@ -9,3 +9,5 @@ __pycache__/
 *.mtl
 out/
 models/
+templates_index.json
+templates/

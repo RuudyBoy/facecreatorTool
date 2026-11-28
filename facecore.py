@@ -227,6 +227,17 @@ def edge_correction(warped, base, cover, mask, radius=30.0, amount=0.8):
     return np.clip(warped + (low_b - low_w) * weight, 0, 1)
 
 
+def neutralize(rgb: np.ndarray, alpha: np.ndarray, amount: float) -> np.ndarray:
+    """Fjerner mellomstore former i malens hud (folder, dobbelthake, rynker, skygger),
+    men beholder fine detaljer (porer) og den jevne fargen. Haret (alfa) beholdes."""
+    h = rgb.shape[0]
+    fine = rgb - _blur(rgb, max(2.0, h / 400))          # porer og fine detaljer
+    smooth = _blur(rgb, h / 25)                          # bare jevn fargeflate
+    flat = np.clip(smooth + fine, 0, 1)
+    k = (amount * (1.0 - alpha))[..., None]
+    return rgb * (1 - k) + flat * k
+
+
 def adjust(img: np.ndarray, brightness=0.0, contrast=1.0, saturation=1.0) -> np.ndarray:
     ycc = _to_lab_like(img)
     ycc[..., 0] = (ycc[..., 0] - 0.5) * contrast + 0.5 + brightness
@@ -249,6 +260,7 @@ class Settings:
     saturation: float = 1.0
     keep_template_alpha: bool = True
     edge_fix: float = 0.8        # 0..1 jevner ut fargeovergangen mot kanten
+    neutralize: float = 0.5      # 0..1 fjerner malens egne rynker/folder/skygger utenfor fotoet
 
 
 @dataclass
@@ -318,6 +330,9 @@ def augment_points(pts) -> np.ndarray:
 
 
 def load_rgba(path: str) -> Image.Image:
+    if str(path).lower().endswith(".ftex"):
+        from ftex import ftex_to_image
+        return ftex_to_image(path)
     return Image.open(path).convert("RGBA")
 
 
@@ -345,6 +360,8 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
         skin = 1.0 - t_a[..., None]
         base = color_transfer(t_rgb, warped, cover, cover, s.color_amount) * skin + t_rgb * (1 - skin)
 
+    if s.neutralize > 0:
+        base = neutralize(base, t_a, s.neutralize)
     if s.edge_fix > 0:
         warped = edge_correction(warped, base, cover, mask / max(s.blend, 1e-3), amount=s.edge_fix)
     out = base * (1 - mask[..., None]) + warped * mask[..., None]
