@@ -10,10 +10,12 @@ import os
 import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
+import numpy as np
 from PIL import Image, ImageOps, ImageTk
 
+import autopoints
 import facecore as fc
 import shape
 
@@ -37,7 +39,7 @@ class Panel:
     hoyre knapp + dra = flytt bildet, hoyreklikk (uten a dra) = angre siste punkt.
     """
 
-    def __init__(self, app, parent, title, color, names, rotatable=False):
+    def __init__(self, app, parent, title, color, names, rotatable=False, auto_cmd=None):
         self.app, self.color, self.names = app, color, names
         frame = ttk.LabelFrame(parent, text=title)
         frame.pack(side=tk.LEFT, padx=4, pady=4)
@@ -51,8 +53,10 @@ class Panel:
         ttk.Button(bar, text="Hele", width=5, command=self.fit).pack(side=tk.LEFT, padx=2)
         ttk.Button(bar, text="Angre", width=6, command=self.undo).pack(side=tk.LEFT, padx=2)
         if rotatable:
-            ttk.Button(bar, text="Roter venstre", command=lambda: self.rotate(1)).pack(side=tk.LEFT, padx=2)
-            ttk.Button(bar, text="Roter hoyre", command=lambda: self.rotate(-1)).pack(side=tk.LEFT, padx=2)
+            ttk.Button(bar, text="Roter V", command=lambda: self.rotate(1)).pack(side=tk.LEFT, padx=2)
+            ttk.Button(bar, text="Roter H", command=lambda: self.rotate(-1)).pack(side=tk.LEFT, padx=2)
+        if auto_cmd:
+            ttk.Button(bar, text="Auto-punkter", command=auto_cmd).pack(side=tk.LEFT, padx=2)
         self.img: Image.Image | None = None
         self.base = 1.0      # skala nar hele bildet vises
         self.zoom = 1.0
@@ -229,9 +233,10 @@ class App:
 
         mid = ttk.Frame(root)
         mid.pack()
-        self.photo = Panel(self, mid, "Foto forfra", "#e33", fc.LANDMARKS, rotatable=True)
+        self.photo = Panel(self, mid, "Foto forfra", "#e33", fc.LANDMARKS, rotatable=True,
+                           auto_cmd=self.auto_front)
         self.side = Panel(self, mid, "Foto fra siden (profil)", "#3c3", [n for n, _ in shape.PROFILE_LANDMARKS],
-                          rotatable=True)
+                          rotatable=True, auto_cmd=self.auto_side)
         self.tmpl = Panel(self, mid, "Template / resultat", "#3af", fc.LANDMARKS)
 
         # innstillinger - tekstur
@@ -273,7 +278,21 @@ class App:
             ttk.Scale(so, from_=lo, to=hi, variable=var, length=110).pack(side=tk.LEFT, padx=4)
         ttk.Checkbutton(so, text="Symmetrisk", variable=self.symmetric).pack(side=tk.LEFT, padx=4)
         ttk.Checkbutton(so, text="Haret folger hodet", variable=self.affect_hair).pack(side=tk.LEFT, padx=4)
+        ttk.Button(so, text="Sculpt...", command=self.open_sculpt).pack(side=tk.LEFT, padx=6)
         ttk.Button(so, text="Forhandsvis hodeform", command=self.preview_shape).pack(side=tk.LEFT, padx=6)
+        self.sculpt_vars = {k: tk.DoubleVar(value=0.0) for k in shape.SCULPT}
+
+        # har
+        hf = ttk.LabelFrame(root, text="Har")
+        hf.pack(fill=tk.X, padx=6, pady=2)
+        self.hair_on = tk.BooleanVar(value=False)
+        self.hair_color = None
+        ttk.Checkbutton(hf, text="Endre harfarge", variable=self.hair_on).pack(side=tk.LEFT, padx=4)
+        ttk.Button(hf, text="Hent fra fotoet", command=self.hair_from_photo).pack(side=tk.LEFT, padx=4)
+        ttk.Button(hf, text="Velg farge...", command=self.pick_hair).pack(side=tk.LEFT, padx=4)
+        self.hair_swatch = tk.Label(hf, text="      ", bg="#808080", relief="sunken")
+        self.hair_swatch.pack(side=tk.LEFT, padx=4)
+        ttk.Label(hf, text="(farger haret fra templaten: harteksturen og harfestet pa ansiktet)").pack(side=tk.LEFT)
 
         bottom = ttk.Frame(root)
         bottom.pack(fill=tk.X, padx=6, pady=6)
@@ -316,7 +335,8 @@ class App:
         return shape.ShapeSettings(strength=self.shape_strength.get(), radius=self.shape_radius.get(),
                                    use_side=self.side.done, affect_hair=self.affect_hair.get(),
                                    symmetric=self.symmetric.get(), smoothing=self.shape_smoothing.get(),
-                                   max_move_mm=self.shape_max.get())
+                                   max_move_mm=self.shape_max.get(),
+                                   sculpt={k: round(v.get(), 1) for k, v in self.sculpt_vars.items() if abs(v.get()) >= 0.1})
 
     # ---------------- handlinger ----------------
     def load_photo(self, path=None):
@@ -377,7 +397,8 @@ class App:
         if p:
             fc.Project(self.photo_path, self.template_path, self.photo.pts, self.tmpl.pts,
                        self.pid.get(), self.settings(), self.side_path, self.side.pts,
-                       asdict(self.shape_settings()), self.photo.rotation, self.side.rotation).save(p)
+                       asdict(self.shape_settings()), self.photo.rotation, self.side.rotation,
+                       list(self.hair_color) if (self.hair_color and self.hair_on.get()) else None).save(p)
 
     def open_project(self):
         p = filedialog.askopenfilename(filetypes=[("Prosjekt", "*.json")])
@@ -422,16 +443,119 @@ class App:
             self.shape_max.set(pr.shape.get("max_move_mm", d.max_move_mm))
             self.symmetric.set(pr.shape.get("symmetric", d.symmetric))
             self.affect_hair.set(pr.shape.get("affect_hair", True))
+            for k, v in (pr.shape.get("sculpt") or {}).items():
+                if k in self.sculpt_vars:
+                    self.sculpt_vars[k].set(v)
+        if pr.hair_color:
+            self.set_hair_color(tuple(pr.hair_color))
         for x in (self.photo, self.side, self.tmpl):
             x.redraw()
         self.update_hint()
+
+    # ---------------- automatikk ----------------
+    def auto_front(self):
+        if self.photo.img is None:
+            messagebox.showerror("Mangler", "Last inn bildet forfra forst.")
+            return
+        if not autopoints.mediapipe_available():
+            messagebox.showerror("MediaPipe mangler",
+                                 "Automatiske punkter forfra trenger MediaPipe (gratis).\n"
+                                 "Kjor start.bat pa nytt, eller: python -m pip install mediapipe")
+            return
+        self.root.config(cursor="watch"); self.root.update()
+        try:
+            pts = autopoints.detect_front(self.photo.img)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Feil", f"Automatiske punkter feilet:\n{e}")
+            return
+        finally:
+            self.root.config(cursor="")
+        if not pts:
+            messagebox.showwarning("Fant ikke ansikt", "Fant ikke noe ansikt. Prov et skarpere bilde rett forfra.")
+            return
+        self.photo.pts = pts
+        self.photo.redraw()
+        self.update_hint()
+        self.report_checks("Punktene forfra er satt automatisk.")
+
+    def auto_side(self):
+        if self.side.img is None:
+            messagebox.showerror("Mangler", "Last inn profilbildet forst.")
+            return
+        self.root.config(cursor="watch"); self.root.update()
+        try:
+            pts = autopoints.detect_profile(self.side.img)
+        finally:
+            self.root.config(cursor="")
+        if not pts:
+            messagebox.showwarning("Fant ikke profilen",
+                                   "Fant ikke ansiktsprofilen. Det fungerer best med ensfarget, lys vegg bak.")
+            return
+        self.side.pts = pts
+        self.side.redraw()
+        self.update_hint()
+        self.report_checks("Profilpunktene er satt automatisk. Ytre oyekrok (7) er anslatt - sjekk den.")
+
+    def report_checks(self, ok_text):
+        warn = self.point_warnings()
+        if warn:
+            messagebox.showwarning("Sjekk punktene", ok_text + "\n\nMen dette ser rart ut:\n" + "\n".join(warn))
+        else:
+            self.hint.set(ok_text + " Sjekk gjerne med zoom og dra punkter som bommer.")
+
+    # ---------------- har ----------------
+    def set_hair_color(self, rgb):
+        self.hair_color = tuple(int(c) for c in rgb)
+        self.hair_swatch.config(bg="#%02x%02x%02x" % self.hair_color)
+        self.hair_on.set(True)
+
+    def hair_from_photo(self):
+        if self.photo.img is None or len(self.photo.pts) < 7:
+            messagebox.showerror("Mangler", "Sett punktene forfra forst (f.eks. med Auto-punkter).")
+            return
+        c = fc.sample_hair_color(self.photo.img, self.photo.pts, self.template_img, self.tmpl.pts)
+        if c:
+            self.set_hair_color(c)
+
+    def pick_hair(self):
+        start = "#%02x%02x%02x" % self.hair_color if self.hair_color else "#806040"
+        res = colorchooser.askcolor(color=start, title="Velg harfarge")
+        if res and res[0]:
+            self.set_hair_color(res[0])
+
+    # ---------------- sculpt ----------------
+    def open_sculpt(self):
+        if getattr(self, "_sculpt_win", None) is not None and self._sculpt_win.winfo_exists():
+            self._sculpt_win.lift()
+            return
+        w = tk.Toplevel(self.root)
+        w.title("Sculpt (mm)")
+        self._sculpt_win = w
+        ttk.Label(w, text="Juster hodeformen for hand (millimeter). Slipp knappen for a se resultatet.").grid(
+            row=0, column=0, columnspan=3, padx=6, pady=4)
+        for i, (key, (label, _)) in enumerate(shape.SCULPT.items(), start=1):
+            ttk.Label(w, text=label).grid(row=i, column=0, sticky="e", padx=4)
+            sc = ttk.Scale(w, from_=-10, to=10, variable=self.sculpt_vars[key], length=260)
+            sc.grid(row=i, column=1)
+            sc.bind("<ButtonRelease-1>", lambda e: self.preview_shape(quiet=True))
+            val = ttk.Label(w, width=6)
+            val.grid(row=i, column=2)
+            self.sculpt_vars[key].trace_add("write", lambda *_a, v=self.sculpt_vars[key], lab=val:
+                                            lab.config(text=f"{v.get():+.1f}"))
+            val.config(text="+0.0")
+
+        def reset():
+            for v in self.sculpt_vars.values():
+                v.set(0.0)
+            self.preview_shape(quiet=True)
+        ttk.Button(w, text="Nullstill", command=reset).grid(row=len(shape.SCULPT) + 1, column=1, pady=6)
 
     def preview(self):
         if self.photo.img is None or self.template_img is None:
             messagebox.showerror("Mangler", "Last inn foto forfra og template forst.")
             return False
         try:
-            self.result, _ = fc.build_face(self.photo.img, self.template_img,
+            self.result, self.result_mask = fc.build_face(self.photo.img, self.template_img,
                                            self.photo.pts, self.tmpl.pts, self.settings())
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil", str(e))
@@ -448,7 +572,7 @@ class App:
             w += shape.check_side_points(self.side.pts)
         return w
 
-    def preview_shape(self):
+    def preview_shape(self, quiet=False):
         if not self.photo.done or self.template_img is None:
             messagebox.showerror("Mangler", "Sett alle 18 punkter forfra og last template forst.")
             return
@@ -470,7 +594,7 @@ class App:
         self.tmpl.show_pts = False
         self.tmpl.set_image(img)
         warn = self.point_warnings()
-        if warn:
+        if warn and not quiet:
             messagebox.showwarning("Sjekk punktene", "\n".join(warn))
 
     def export(self):
@@ -488,7 +612,10 @@ class App:
                 self.result, self.template_path, out, self.pid.get(),
                 front_pts=self.photo.pts if self.make_shape.get() else None,
                 side_pts=self.side.pts if self.side.done else None,
-                shape_settings=self.shape_settings(), template_pts=self.tmpl.pts)
+                shape_settings=self.shape_settings(), template_pts=self.tmpl.pts,
+                hair_color=self.hair_color if self.hair_on.get() else None,
+                photo_mask=(np.asarray(self.result_mask, dtype=np.float32) / 255.0)
+                if getattr(self, "result_mask", None) is not None else None)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil ved eksport", str(e))
             return

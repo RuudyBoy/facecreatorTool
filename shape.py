@@ -55,6 +55,36 @@ class ShapeSettings:
     symmetric: bool = True     # gjor ansiktet symmetrisk (fjerner mye klikk-stoy)
     smoothing: float = 0.4     # 0..1 glatting (0 = treffer punktene eksakt, men kan bule ut)
     max_move_mm: float = 12.0  # sikkerhetsgrense per landemerke
+    sculpt: dict = None        # {navn: mm}, se SCULPT
+
+
+# Sculpt: navn -> (visningsnavn, [(landemerke, akse, faktor)]).  akse 0=x 1=y 2=z (mm).
+# +x = mot hoyre slik du ser bildet, +y = opp, +z = frem.
+SCULPT = {
+    "nose_forward": ("Nese frem/tilbake", [(8, 2, 1.0), (9, 2, 0.5), (10, 2, 0.5), (7, 2, 0.3)]),
+    "nose_down": ("Nesetupp opp/ned", [(8, 1, -1.0), (9, 1, -0.6), (10, 1, -0.6)]),
+    "nose_width": ("Nesebredde", [(9, 0, -0.5), (10, 0, 0.5)]),
+    "eye_spacing": ("Avstand mellom oynene", [(3, 0, -0.5), (4, 0, -0.5), (5, 0, 0.5), (6, 0, 0.5)]),
+    "brow_forward": ("Bryn frem", [(1, 2, 1.0), (2, 2, 1.0), (7, 2, 0.4)]),
+    "mouth_width": ("Munnbredde", [(11, 0, -0.5), (12, 0, 0.5)]),
+    "lips_forward": ("Lepper frem", [(13, 2, 1.0), (14, 2, 1.0), (11, 2, 0.4), (12, 2, 0.4)]),
+    "chin_forward": ("Hake frem", [(15, 2, 1.0), (14, 2, 0.3)]),
+    "chin_down": ("Hake lengre ned", [(15, 1, -1.0), (14, 1, -0.3)]),
+    "jaw_width": ("Kjevebredde", [(16, 0, -0.5), (17, 0, 0.5)]),
+    "forehead_up": ("Panne hoyere", [(0, 1, 1.0)]),
+    "forehead_forward": ("Panne frem", [(0, 2, 1.0), (1, 2, 0.4), (2, 2, 0.4)]),
+}
+
+
+def sculpt_disp(n_landmarks: int, sculpt: dict | None) -> np.ndarray:
+    d = np.zeros((n_landmarks, 3))
+    for key, mm in (sculpt or {}).items():
+        if key not in SCULPT or not mm:
+            continue
+        for idx, axis, f in SCULPT[key][1]:
+            if idx < n_landmarks:
+                d[idx, axis] += mm * f / 1000.0
+    return d
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +238,20 @@ def build_field(fm_face: Fmdl, template_pts_px, front_px, side_px, s: ShapeSetti
     limit = s.max_move_mm / 1000.0
     if peak > limit:
         field.w *= limit / peak
+    sd = sculpt_disp(len(lm), s.sculpt)
+    if np.abs(sd).sum() > 0:
+        # sculpt er bevisste valg: treffer verdiene (nesten) eksakt
+        sculpt_field = RBF(centers, np.vstack([sd, np.zeros_like(anc)]), s.radius, reg=1e-3)
+        return SumField(field, sculpt_field), lm, lm + d[:len(lm)] + sd
     return field, lm, lm + d[:len(lm)]
+
+
+class SumField:
+    def __init__(self, *fields):
+        self.fields = fields
+
+    def __call__(self, p):
+        return sum(f(p) for f in self.fields)
 
 
 def apply_field(fm: Fmdl, field: RBF, rigid=frozenset()):

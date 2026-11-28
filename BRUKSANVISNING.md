@@ -1,17 +1,25 @@
-# Facecreator for Football Life 27 – versjon 0.4
+# Facecreator for Football Life 27 – versjon 0.5
 
 Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer trengs.
 
 ## Installer (Windows 10)
 1. Installer Python 3.11+ fra python.org (huk av «Add Python to PATH»).
-2. Dobbeltklikk `start.bat`. Den installerer Pillow/numpy og starter programmet.
+2. Dobbeltklikk `start.bat`. Den installerer Pillow, numpy og MediaPipe (gratis ansiktsgjenkjenning fra Google) og starter programmet.
+   Første gang du bruker «Auto-punkter» lastes en liten modellfil (3,7 MB) ned til `models\`.
 
 ## Bilder du trenger
 - **Forfra**: rett forfra, kameraet i øyehøyde, jevnt lys uten skygger, nøytralt uttrykk, munnen lukket.
   Stå 1,5–2 m unna og zoom litt inn (ikke ta bildet tett på – da blir nesen for stor og ansiktet «dratt ut»).
 - **Fra siden** (valgfritt, men gir riktig nese/hake/panne-profil): helt i profil, samme person, samme uttrykk.
 
-## Slik lager du et ansikt
+## Raskeste vei
+1. Last bildet forfra og trykk **Auto-punkter** under det. 2. Last profilbildet og trykk **Auto-punkter**.
+3. Last template. 4. Zoom inn og dra punkter som bommer (særlig ytre øyekrok i profil, punkt 7).
+5. **Hent fra fotoet** eller **Velg farge...** under Hår. 6. **Forhåndsvis hodeform**, juster med **Sculpt...** 7. Eksporter.
+
+Programmet sjekker punktene automatisk og sier fra hvis noe ser feil ut.
+
+## Slik lager du et ansikt (manuelt)
 1. **Foto forfra**: klikk de 22 punktene. Teksten øverst sier hvilket som er neste, og en **gul ring i templaten** viser hvor punktet sitter på spillets tekstur.
    - **Musehjul** = zoom, **høyre knapp + dra** = flytt bildet, **høyreklikk** = angre. Knappene + / − / Hele / Angre under bildet gjør det samme.
    - Punkt 16 er **hakebunnen** (nederste punkt på haka), både forfra og fra siden.
@@ -25,6 +33,13 @@ Gratis, kun til eget bruk. Python + Pillow + numpy. Ingen andre programmer treng
    - «Styrke» (0,7 er standard), «Mykhet» (hvor bredt endringen spres), «Glatting» (demper klikk-unøyaktighet), «Maks mm» (sikkerhetsgrense), «Symmetrisk» (gjør venstre og høyre side like – anbefalt).
    - Programmet sjekker punktene (rekkefølge, venstre/høyre, skjevt bilde) og advarer før eksport.
 6. Skriv **spiller-ID** og trykk **Eksporter spillermappe**. Velg en tom arbeidsmappe.
+
+## Sculpt
+«Sculpt...» åpner et vindu med skyveknapper i millimeter: nese frem/tilbake, nesetupp, nesebredde, avstand mellom øynene, bryn, munnbredde, lepper, hake frem, hakelengde, kjevebredde og panne. Slipp knappen for å se endringen i forhåndsvisningen. Sculpt kommer i tillegg til formen fra bildene.
+
+## Hår
+«Endre hårfarge» farger hårteksturen (`hair_parts_bsm_alp`) og håret som er malt på ansiktsteksturen (bare over øyenbrynene, ikke skjegg). Selve frisyren kommer fortsatt fra templaten – velg en template med lignende frisyre.
+Fargen som hentes fra fotoet blir ofte for mørk i innendørsbilder – juster med «Velg farge...».
 
 ## Hva du får
 ```

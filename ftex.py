@@ -102,3 +102,30 @@ if __name__ == "__main__":
     # bruk: python ftex.py ny.dds template.ftex ut.ftex
     dds_to_ftex(sys.argv[1], sys.argv[2], sys.argv[3])
     print("Skrev", sys.argv[3])
+
+
+FOURCC = {2: b"DXT1", 4: b"DXT5", 3: b"DXT3"}
+
+
+def ftex_info(path):
+    d = Path(path).read_bytes()[:0x20]
+    fmt, w, h = struct.unpack_from("<HHH", d, 8)
+    return fmt, w, h, d[0x10]
+
+
+def ftex_to_image(path):
+    """Leser .ftex (DXT1/DXT5) som PIL-bilde (RGBA)."""
+    import io
+    from PIL import Image
+    fmt, w, h, mips = ftex_info(path)
+    if fmt not in FOURCC:
+        raise ValueError(f"Ukjent ftex-format {fmt}")
+    payload = ftex_to_dds_payload(path)
+    hdr = bytearray(128)
+    hdr[0:4] = b"DDS "
+    struct.pack_into("<IIIIIII", hdr, 4, 124, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000, h, w,
+                     len(payload), 0, mips)
+    struct.pack_into("<II", hdr, 76, 32, 0x4)
+    hdr[84:88] = FOURCC[fmt]
+    struct.pack_into("<I", hdr, 108, 0x1000 | 0x400008)
+    return Image.open(io.BytesIO(bytes(hdr) + payload)).convert("RGBA")

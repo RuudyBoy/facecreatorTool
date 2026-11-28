@@ -264,6 +264,7 @@ class Project:
     shape: dict = field(default_factory=dict)          # shape.ShapeSettings som dict
     photo_rotation: int = 0                            # kvart-omdreininger mot klokka
     side_rotation: int = 0
+    hair_color: list = None                            # [r, g, b] eller None
 
     def save(self, path: str | Path):
         Path(path).write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
@@ -411,8 +412,83 @@ def template_player_dir(template_tex_path: str) -> Path | None:
     return None
 
 
+# ----------------------------------------------------------------------------
+# Harfarge
+# ----------------------------------------------------------------------------
+def _patch_mean(img: Image.Image, cx, cy, r) -> np.ndarray | None:
+    box = (int(cx - r), int(cy - r), int(cx + r), int(cy + r))
+    box = (max(box[0], 0), max(box[1], 0), min(box[2], img.width), min(box[3], img.height))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return None
+    return np.median(np.asarray(img.convert("RGB").crop(box)).reshape(-1, 3).astype(np.float32), axis=0)
+
+
+def sample_hair_color(photo: Image.Image, front_pts, template: Image.Image | None = None,
+                      template_pts=None) -> tuple[int, int, int] | None:
+    """Henter harfargen fra fotoet (felt over harfestet). Hvis templaten er gitt,
+    justeres lysstyrken etter forskjellen i hudlysstyrke mellom foto og template,
+    sa et morkt innendorsbilde ikke gir for mork harfarge."""
+    if not front_pts or len(front_pts) < 9:
+        return None
+    p = np.array(front_pts, float)
+    eye_w = np.linalg.norm(p[6] - p[3])
+    hair = _patch_mean(photo, p[0, 0], p[0, 1] - 0.45 * eye_w, 0.18 * eye_w)
+    if hair is None:
+        return None
+    if template is not None and template_pts is not None and len(template_pts) >= 9:
+        t = np.array(template_pts, float)
+        # kinn: mellom ytre oyekrok og nesetupp
+        cheek_p = (p[3] + p[8]) / 2
+        cheek_t = (t[3] + t[8]) / 2
+        sp = _patch_mean(photo, cheek_p[0], cheek_p[1], 0.08 * eye_w)
+        st = _patch_mean(template, cheek_t[0], cheek_t[1], 0.08 * np.linalg.norm(t[6] - t[3]))
+        if sp is not None and st is not None:
+            ratio = float(np.clip(st.mean() / max(sp.mean(), 1.0), 0.6, 1.8))
+            hair = hair * ratio
+    return tuple(int(v) for v in np.clip(hair, 0, 255))
+
+
+def recolor(img_rgb: np.ndarray, target_rgb, weight: np.ndarray | None = None, strength=1.0) -> np.ndarray:
+    """Farger om (0..1 float RGB) til target, men beholder lys/skygge-detaljene."""
+    t = np.array(target_rgb, np.float32) / 255.0
+    lum = img_rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    w = np.ones(lum.shape, np.float32) if weight is None else weight
+    ref = (lum * w).sum() / max(w.sum(), 1e-6)
+    rel = lum / max(ref, 1e-4)
+    out = np.clip(t[None, None, :] * rel[..., None], 0, 1)
+    k = (w * strength)[..., None]
+    return img_rgb * (1 - k) + out * k
+
+
+def recolor_face_hair(face: Image.Image, target_rgb, photo_mask: np.ndarray | None = None,
+                      template_pts=None) -> Image.Image:
+    """Farger haret som er malt pa ansiktsteksturen (der alfa = har), men ikke fotoets omrade
+    og ikke skjegg (bare over oyenbrynene, svakere ned mot orene)."""
+    a = np.asarray(face, dtype=np.float32) / 255.0
+    w = a[..., 3].copy()
+    h = w.shape[0]
+    tp = np.array(template_pts if template_pts else
+                  load_template_points(Path(__file__).with_name("default_template_points_pes21.json")), float)
+    y_full = tp[[1, 2], 1].mean()          # oyenbryn
+    y_zero = tp[[16, 17], 1].mean()        # kjeve under oret
+    ys = np.arange(h, dtype=np.float32)[:, None]
+    t = np.clip((ys - y_full) / max(y_zero - y_full, 1.0), 0, 1)
+    w *= 1.0 - t * t * (3 - 2 * t)
+    if photo_mask is not None:
+        w *= 1.0 - np.clip(photo_mask, 0, 1)
+    rgb = recolor(a[..., :3], target_rgb, w)
+    return Image.fromarray((np.dstack([rgb, a[..., 3]]) * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
+def recolor_hair_texture(img: Image.Image, target_rgb) -> Image.Image:
+    a = np.asarray(img.convert("RGBA"), dtype=np.float32) / 255.0
+    rgb = recolor(a[..., :3], target_rgb)
+    return Image.fromarray((np.dstack([rgb, a[..., 3]]) * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
 def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id: str,
-                  front_pts=None, side_pts=None, shape_settings=None, template_pts=None) -> dict:
+                  front_pts=None, side_pts=None, shape_settings=None, template_pts=None,
+                  hair_color=None, photo_mask=None) -> dict:
     """Lager en ferdig mappe <out_dir>/<ID>/ som kan legges i livecpk.
     - face_bsm_alp (.ftex/.dds) fra fotoet
     - ovrige teksturer kopieres fra template-spilleren
@@ -425,6 +501,8 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     src = template_player_dir(template_tex_path)
     tex_src = Path(template_tex_path).parent
     ft = tex_src / "face_bsm_alp.ftex"
+    if hair_color:
+        face = recolor_face_hair(face, hair_color, photo_mask, template_pts)
     files = export(face, out_dir, player_id, str(ft) if ft.exists() else None)
     dst = Path(out_dir) / player_id
     dst_tex = dst / "sourceimages" / "#windx11"
@@ -432,6 +510,15 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     for f in tex_src.glob("*.ftex"):
         if f.stem != "face_bsm_alp":
             shutil.copy2(f, dst_tex / f.name)
+    hair_tex = tex_src / "hair_parts_bsm_alp.ftex"
+    if hair_color and hair_tex.exists():
+        from ftex import dds_to_ftex, ftex_to_image
+        img = recolor_hair_texture(ftex_to_image(hair_tex), hair_color)
+        tmp_dds = dst_tex / "hair_parts_bsm_alp.dds"
+        tmp_dds.write_bytes(dds_with_mips(img))
+        dds_to_ftex(tmp_dds, hair_tex, dst_tex / "hair_parts_bsm_alp.ftex")
+        tmp_dds.unlink()
+        files["har"] = str(dst_tex / "hair_parts_bsm_alp.ftex")
     if src is None or not (src / "#Win" / "face.fpk").exists():
         files["advarsel"] = "Fant ikke #Win/face.fpk ved templaten - hodeform ikke laget."
         return files
