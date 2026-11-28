@@ -8,7 +8,7 @@ where python >nul 2>nul || set "PY=py -3"
 
 rem Egen Python-miljo i verktoymappen (.venv), sa vi ikke roter med system-Python
 if not exist ".venv\Scripts\python.exe" (
-    echo Lager eget Python-miljo i .venv (forste gang tar dette litt tid) ...
+    echo Lager eget Python-miljo i .venv - forste gang tar dette litt tid ...
     %PY% -m venv .venv
 )
 if not exist ".venv\Scripts\python.exe" (
