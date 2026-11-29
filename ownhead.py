@@ -38,6 +38,14 @@ EYE_CENTER_MP = (468, 473)
 LIPS_MP = (13, 14)
 CHEEK_MP = (50, 280)
 # kinnbein/kinn litt innenfor kanten (dybden pa selve kanten er usikker bade i bildet og pa modellen)
+# oyeeplene, tennene og munnhulen kommer fra spillets felles modell og flyttes ikke av
+# face_high - derfor ma oyne og munnlinje bli der basisen har dem (ellers stikker
+# tenner/svart munnhule ut og oynene "bommer" i spillet). Formen rundt beholdes.
+LEFT_EYE_MP = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246, *range(468, 473)]
+RIGHT_EYE_MP = [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466, *range(473, 478)]
+INNER_LIP_MP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95]
+OUTER_LIP_MP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
+LIP_PAIRS_MP = [(80, 88), (81, 178), (82, 87), (13, 14), (312, 317), (311, 402), (310, 318), (191, 95), (415, 324)]
 SIDE_MP = {50, 280, 187, 411, 147, 376, 123, 352, 116, 345, 205, 425}
 
 
@@ -362,6 +370,7 @@ class OwnFit(dense.Fit):
         disp = T[self.valid] - L
         edge = np.array([i in dense.FACE_OVAL for i in self.valid])
         disp[edge, 2] = 0.0   # dybden i ansiktskanten er usikker: la feltet bestemme den
+        disp = self._anchor_game_parts(disp)
         disp = shape.clamp_disp(disp, s.max_mm / 1000.0)
         Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
@@ -398,7 +407,7 @@ class OwnFit(dense.Fit):
         mid = np.array(MIDLINE_MP)
         zp = pr.z_at(T[mid, 1])
         ok = ~np.isnan(zp)
-        corr = np.clip(zp[ok] - T[mid[ok], 2], -0.012, 0.012)
+        corr = np.clip(zp[ok] - T[mid[ok], 2], -0.018, 0.018)
         y = T[mid[ok], 1]
         o = np.argsort(y)
         y, corr = y[o], corr[o]
@@ -409,14 +418,42 @@ class OwnFit(dense.Fit):
             corr = c2
         # fjern hodehelning (profilbildet kan vaere tatt med haka litt opp/ned):
         # en lineaer trend i dybden langs hoyden er rotasjon, ikke form
+        # Helningen males bare pa panne og nese (der MediaPipe-dybden er palitelig).
+        # Tidligere ble hele kurven brukt, og da ble en kraftig/tilbaketrukket hake
+        # tolket som helning og fjernet (haka ble ca. 15 mm feil).
         if len(corr) >= 4:
             A = np.column_stack([y, np.ones_like(y)])
-            coef, *_ = np.linalg.lstsq(A, corr, rcond=None)
+            upper = y >= T[4, 1] - 0.003
+            if upper.sum() < 4:
+                upper = np.ones_like(y, bool)
+            coef, *_ = np.linalg.lstsq(A[upper], corr[upper], rcond=None)
+            coef[0] = np.clip(coef[0], -0.5, 0.5)
             pr.trend = (float(coef[0]), float(coef[1]))
-            corr = np.clip(corr - A @ coef, -0.01, 0.01)
+            corr = np.clip(corr - A @ coef, -0.016, 0.016)
         self.profile_corr = (y, corr)
         dz = np.interp(T[:, 1], y, corr, left=corr[0], right=corr[-1])
         return dz * np.exp(-(T[:, 0] / 0.02) ** 2)
+
+    def _anchor_game_parts(self, disp):
+        """Holder oyne og munnlinje der spillets oyeepler og tenner sitter."""
+        pos = {i: k for k, i in enumerate(self.valid)}
+        disp = disp.copy()
+        # oyne: hele flyttingen (ogsa dybde) tas bort - oyeeplet star fast
+        # munn: bare opp/ned/sideveis; dybden folger profilen din
+        for grp, axes in ((LEFT_EYE_MP, [0, 1, 2]), (RIGHT_EYE_MP, [0, 1, 2]),
+                          (INNER_LIP_MP, [0, 1]), (OUTER_LIP_MP, [0, 1])):
+            ks = [pos[i] for i in grp if i in pos]
+            if len(ks) < 4:
+                continue
+            m = disp[ks].mean(0)
+            for ax in axes:
+                disp[ks, ax] -= m[ax]
+        # munnen lukket: over- og underleppe flyttes likt
+        for a, b in LIP_PAIRS_MP:
+            if a in pos and b in pos:
+                avg = 0.5 * (disp[pos[a]] + disp[pos[b]])
+                disp[pos[a]] = disp[pos[b]] = avg
+        return disp
 
     @staticmethod
     def _symmetrize_targets(T, model_lm):

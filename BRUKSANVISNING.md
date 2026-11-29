@@ -146,6 +146,13 @@ Nytt i v0.9.1:
 - **Basisfrisyrer…:** Seks testede frisyrer som passer på alle egne hoder: snauklipt (170416), kort og krøllete (107985), kort med undercut (140865), kort med sideskill (126677), knute på toppen (170374) og lange dreads (108402). Pakk ut frisyrer.zip i app\templates hvis du ikke har dem i livecpk.
 - Skjegg-biter i frisyren samles nå inni hodet, så det blir ingen svarte klatter eller hvite pinner ved haka.
 
+Nytt i v0.9.2:
+- **Ingen hvite felt ved hårfestet/bak øret:** Hårfargen ble også lagt på ansiktsteksturen og bleket panna og hodebunnen. I Eget hode farges nå bare frisyren, og fargingen kan aldri gå over i hvitt.
+- **Munnen:** Tennene og munnhulen kommer fra spillets felles modell og står fast. Munnlinja holdes nå der den står i basisen, og leppene er lukket, så tenner og svart munnhule ikke stikker fram.
+- **Øynene:** Øyeeplene står også fast i spillet, så øynene holdes der øyeeplene er. Formen rundt øynene kommer fortsatt fra bildet ditt.
+- **Haka:** Helningen i profilbildet måles nå bare på panne og nese. Før ble en del av hakeformen tolket som helning og fjernet.
+- Tips til bilder: Ta profilbildet med hodet rett (ikke haka opp), og bildet forfra i øyehøyde.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

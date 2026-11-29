@@ -574,13 +574,14 @@ def sample_hair_color(photo: Image.Image, front_pts, template: Image.Image | Non
     return tuple(int(v) for v in np.clip(hair, 0, 255))
 
 
-def recolor(img_rgb: np.ndarray, target_rgb, weight: np.ndarray | None = None, strength=1.0) -> np.ndarray:
+def recolor(img_rgb: np.ndarray, target_rgb, weight: np.ndarray | None = None, strength=1.0,
+            max_rel=1.6) -> np.ndarray:
     """Farger om (0..1 float RGB) til target, men beholder lys/skygge-detaljene."""
     t = np.array(target_rgb, np.float32) / 255.0
     lum = img_rgb @ np.array([0.299, 0.587, 0.114], np.float32)
     w = np.ones(lum.shape, np.float32) if weight is None else weight
     ref = (lum * w).sum() / max(w.sum(), 1e-6)
-    rel = lum / max(ref, 1e-4)
+    rel = np.clip(lum / max(ref, 1e-4), 0.0, max_rel)
     out = np.clip(t[None, None, :] * rel[..., None], 0, 1)
     k = (w * strength)[..., None]
     return img_rgb * (1 - k) + out * k
@@ -602,7 +603,7 @@ def recolor_face_hair(face: Image.Image, target_rgb, photo_mask: np.ndarray | No
     w *= 1.0 - t * t * (3 - 2 * t)
     if photo_mask is not None:
         w *= 1.0 - np.clip(photo_mask, 0, 1)
-    rgb = recolor(a[..., :3], target_rgb, w)
+    rgb = recolor(a[..., :3], target_rgb, w, max_rel=1.1)   # aldri hvite flekker
     return Image.fromarray((np.dstack([rgb, a[..., 3]]) * 255 + 0.5).astype(np.uint8), "RGBA")
 
 
@@ -631,7 +632,8 @@ def retarget_textures(fm, player_id: str) -> set:
 
 def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id: str,
                   front_pts=None, side_pts=None, shape_settings=None, template_pts=None,
-                  hair_color=None, photo_mask=None, field=None, hide_beard=False) -> dict:
+                  hair_color=None, photo_mask=None, field=None, hide_beard=False,
+                  recolor_face=True) -> dict:
     """Lager en ferdig mappe <out_dir>/<ID>/ som kan legges i livecpk.
     - face_bsm_alp (.ftex/.dds) fra fotoet
     - ovrige teksturer kopieres fra template-spilleren
@@ -644,7 +646,7 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     src = template_player_dir(template_tex_path)
     tex_src = Path(template_tex_path).parent
     ft = tex_src / "face_bsm_alp.ftex"
-    if hair_color:
+    if hair_color and recolor_face:
         face = recolor_face_hair(face, hair_color, photo_mask, template_pts)
     files = export(face, out_dir, player_id, str(ft) if ft.exists() else None)
     dst = Path(out_dir) / player_id

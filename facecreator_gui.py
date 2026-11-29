@@ -910,6 +910,7 @@ class App:
                 shape_settings=self.shape_settings(),
                 template_pts=getattr(self, "_result_tpts", None) or self.tmpl.pts,
                 hair_color=self.hair_color if self.hair_on.get() else None,
+                recolor_face=not isinstance(self.fit, ownhead.OwnFit),
                 photo_mask=(np.asarray(self.result_mask, dtype=np.float32) / 255.0)
                 if getattr(self, "result_mask", None) is not None else None,
                 field=self.fit.field if self.fit is not None else None,
