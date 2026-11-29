@@ -45,6 +45,11 @@ LEFT_EYE_MP = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160
 RIGHT_EYE_MP = [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466, *range(473, 478)]
 INNER_LIP_MP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95]
 OUTER_LIP_MP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
+# nesa (rygg, tupp, vinger) - langt fra tenner og oyeepler, sa den kan fa full form
+NOSE_MP = [1, 2, 4, 5, 6, 19, 44, 45, 48, 64, 94, 97, 98, 115, 122, 125, 141, 168, 195, 196, 197,
+           218, 219, 220, 235, 237, 238, 239, 240, 241, 242, 248, 250, 274, 275, 278, 279, 294, 326,
+           327, 328, 344, 351, 354, 370, 412, 417, 419, 420, 437, 438, 439, 440, 455, 456, 457, 458,
+           459, 460, 461, 462]
 LIP_PAIRS_MP = [(80, 88), (81, 178), (82, 87), (13, 14), (312, 317), (311, 402), (310, 318), (191, 95), (415, 324)]
 SIDE_MP = {50, 280, 187, 411, 147, 376, 123, 352, 116, 345, 205, 425}
 
@@ -59,7 +64,8 @@ class OwnHeadSettings:
     snap: bool = False           # tett z-snapping (kan krolle nesebor) - av som standard
     clean_texture: bool = True   # glatt warp av fotoet i UV (ingen revner/bolger)
     max_mm: float = 30.0         # bare en sikkerhetsgrense mot helt feile punkter
-    shape_amount: float = 1.0    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
+    shape_amount: float = 0.4    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
+    nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +378,19 @@ class OwnFit(dense.Fit):
         edge = np.array([i in dense.FACE_OVAL for i in self.valid])
         disp[edge, 2] = 0.0   # dybden i ansiktskanten er usikker: la feltet bestemme den
         disp = self._anchor_game_parts(disp)
-        disp = shape.clamp_disp(disp, s.max_mm / 1000.0) * float(np.clip(s.shape_amount, 0.0, 1.0))
+        disp = shape.clamp_disp(disp, s.max_mm / 1000.0)
+        # hvor mye form som hentes fra bildene; nesa far alltid full form (den er
+        # det man kjenner igjen fra siden, og ligger trygt unna tenner/oyeepler)
+        amt = np.full(len(disp), float(np.clip(s.shape_amount, 0.0, 1.0)))
+        if s.shape_amount > 0:
+            nose = np.array([i in set(NOSE_MP) for i in self.valid])
+            if nose.any():
+                d = np.linalg.norm(L[:, None, :] - L[nose][None, :, :], axis=2).min(1)
+                f = np.exp(-(d / 0.008) ** 2)            # myk overgang til kinn/overleppe
+                lips = np.array([i in set(INNER_LIP_MP) | set(OUTER_LIP_MP) for i in self.valid])
+                f[lips] = 0.0
+                amt = amt + (max(amt[0], s.nose_amount) - amt) * f
+        disp = disp * amt[:, None]
         Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
         weld = _weld(P0)
@@ -1301,7 +1319,7 @@ def hide_beard_parts(hair: Fmdl, face_ref: Fmdl) -> int:
 
 # ---------------------------------------------------------------------------
 # Anbefalte basismaler (testet: rene hudmesher, ingen sommer/striper ved orene)
-RECOMMENDED_BASES = ["108402", "170416", "107985", "170374"]
+RECOMMENDED_BASES = ["58764", "108402", "170416", "107985", "170374"]
 
 
 # Frisyrer som er testet pa egne hoder (tilpasses automatisk til hodeformen)

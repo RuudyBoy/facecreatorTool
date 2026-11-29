@@ -153,6 +153,11 @@ Nytt i v0.9.2:
 - **Haka:** Helningen i profilbildet måles nå bare på panne og nese. Før ble en del av hakeformen tolket som helning og fjernet.
 - Tips til bilder: Ta profilbildet med hodet rett (ikke haka opp), og bildet forfra i øyehøyde.
 
+Nytt i v0.9.3 (testet i spillet som «B»):
+- **Ny standardbasis 58764.** Pakk ut basis_58764.zip i app\templates og velg den med «Anbefalt basis…». Den står først i lista.
+- **«Form fra bildene» er 0,4 som standard.** Hodet beholder det meste av basisens form, slik at munn, tenner, øyne og bein i spillet passer sammen. Ansiktet ditt kommer fra teksturen. Med 0 brukes basisens hode helt uendret, og over ca. 0,6 kan munnen begynne å glippe i spillet.
+- **Nesa får full form** fra profilbildet (med myk overgang), så den ikke blir for stor fra siden.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).
