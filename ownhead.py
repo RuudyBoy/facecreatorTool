@@ -257,8 +257,21 @@ class Profile:
         for k, mp in PROFILE_TO_MP.items():
             vs.append(self.pts[k, 1])
             ys.append(T[mp, 1])
-        A = np.column_stack([vs, np.ones(len(vs))])
-        (a, b), *_ = np.linalg.lstsq(A, np.array(ys), rcond=None)
+        vs, ys = np.array(vs), np.array(ys)
+        use = np.ones(len(vs), bool)
+        self.dropped = []
+        for _ in range(2):   # robust: et profilpunkt som bommer grovt, tas ut automatisk
+            A = np.column_stack([vs[use], np.ones(use.sum())])
+            (a, b), *_ = np.linalg.lstsq(A, ys[use], rcond=None)
+            res = np.abs(a * vs + b - ys)
+            worst = int(np.argmax(np.where(use, res, -1)))
+            if res[worst] > 0.005 and use.sum() > 3:
+                use[worst] = False
+                self.dropped.append(list(PROFILE_TO_MP)[worst])
+            else:
+                break
+        A = np.column_stack([vs[use], np.ones(use.sum())])
+        (a, b), *_ = np.linalg.lstsq(A, ys[use], rcond=None)
         self.a, self.b, self.k = a, b, abs(a)
         # dybde: z = sign*k*u + c. c velges slik at midtlinja passer best (median)
         mid = np.array(MIDLINE_MP)
@@ -480,6 +493,24 @@ class OwnFit(dense.Fit):
 
     # ---- tekstur ----
     def project_texture(self, photo: Image.Image, tex_size, template_pts=None, hairline_px=None):
+        # harfestet finnes med hudmodellen (mer palitelig enn kontrast-sok)
+        try:
+            hl = skin_hairline(photo, self.photo_full)
+            # to uavhengige metoder: bruk den laveste (minst fare for a fa har inn pa huden)
+            if hairline_px is None or hl[1] > hairline_px[1]:
+                hairline_px = hl
+            self.hairline_px = hairline_px
+        except Exception:  # noqa: BLE001
+            pass
+        out, cov = self._project_raw(photo, tex_size, template_pts, hairline_px)
+        try:
+            return self._skin_gate(out, cov, photo, tex_size)
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            return out, cov
+
+    def _project_raw(self, photo: Image.Image, tex_size, template_pts=None, hairline_px=None):
         warped, cover = super().project_texture(photo, tex_size, template_pts, hairline_px)
         if self.s.clean_texture:
             try:
@@ -512,7 +543,7 @@ class OwnFit(dense.Fit):
         col = (warped * wf[..., None] + side * ws[..., None]) / np.maximum(tot, 1e-6)[..., None]
         has = tot > 1e-4
         out = np.where(has[..., None], col, warped)
-        return out.astype(np.float32), np.maximum(cover, scov).astype(np.float32)
+        return out.astype(np.float32), np.clip(wf + ws / 0.6, 0, 1).astype(np.float32)
 
     def _side_texture(self, tex_size):
         pr = self.profile
@@ -583,7 +614,7 @@ def prepare(template_tex_path, template_img: Image.Image, photo_lm, s: OwnHeadSe
     return OwnFit(fm, mlm, np.asarray(photo_lm, float), s, side_img, side_pts, template_img)
 
 
-def preview_render(fit: OwnFit, texture: Image.Image, size=440, photos=None) -> Image.Image:
+def preview_render(fit: OwnFit, texture: Image.Image, size=440, photos=None, hair=None, hair_rgb=None) -> Image.Image:
     """Det nye hodet forfra, skratt og rett fra siden (med lys)."""
     from PIL import ImageDraw
     fm = fit.fm
@@ -604,10 +635,12 @@ def preview_render(fit: OwnFit, texture: Image.Image, size=440, photos=None) -> 
         nn = n @ R.T
         light = np.clip(0.55 + 0.45 * (nn @ np.array([0.3, 0.4, 0.86])), 0.3, 1.1)
         xy = np.stack([Q[:, 0] * sc + cw / 2, size / 2 - Q[:, 1] * sc], 1)
-        att, _, cov = render3d.rasterize(xy, Q[:, 2], F, np.column_stack([UV, light]).astype(np.float32),
+        att, zsk, cov = render3d.rasterize(xy, Q[:, 2], F, np.column_stack([UV, light]).astype(np.float32),
                                          (cw, size))
         col = render3d.sample(T, att[..., 0] * (tw - 1), att[..., 1] * (th - 1)) * att[..., 2:3]
         img = np.where(cov[..., None], np.clip(col, 0, 1), 45 / 255)
+        if hair is not None and hair[0] is not None and hair[1]:
+            img = _draw_hair(img, cov, zsk, hair, hair_rgb, c, R, sc, cw, size)
         out.paste(Image.fromarray((img * 255).astype(np.uint8)), (i * cw, 0))
     d = ImageDraw.Draw(out)
     for i, txt in enumerate(("Forfra", "Skratt", "Fra siden")):
@@ -867,3 +900,405 @@ def shape_report(fit: "OwnFit") -> str:
     mark = "OK" if fs < 0.012 else "SJEKK"
     return (f"Formkontroll: {len(fit.shape_log)} forsok, valgt glatthet {smooth:g}, "
             f"knekte trekanter {fs * 100:.1f} %, avvik fra punktene {err * 1000:.1f} mm  {mark}")
+
+
+
+# ---------------------------------------------------------------------------
+# Hudmodell: bare HUD fra bildene havner pa huden (ikke har, bakgrunn, lys/skygge-flekker)
+SKIN_SAMPLE_MP = [50, 280, 205, 425, 101, 330, 36, 266, 151, 9, 108, 337, 118, 347, 187, 411]
+# indre ansikt som alltid beholdes (bryn, oyne, nese, munn er ikke "hudfarget", men skal med)
+INNER_MP = [70, 63, 105, 66, 107, 336, 296, 334, 293, 300, 46, 276, 124, 353, 143, 372, 116, 345,
+            207, 427, 212, 432, 202, 422, 210, 430, 18, 200, 199, 175]
+
+
+def _ycc(rgb):
+    return rgb @ np.array([[0.299, 0.587, 0.114], [-0.168736, -0.331264, 0.5], [0.5, -0.418688, -0.081312]]).T
+
+
+class SkinModel:
+    """Hudfarge malt i fotoet (kinn, panne, nese) som en gaussisk modell i YCbCr."""
+
+    def __init__(self, photo: Image.Image, lm: np.ndarray):
+        a = np.asarray(photo.convert("RGB"), np.float32) / 255.0
+        H, W = a.shape[:2]
+        fw = float(np.ptp(lm[[234, 454], 0]))
+        r = max(3, int(fw * 0.025))
+        px = []
+        for i in SKIN_SAMPLE_MP:
+            x, y = int(lm[i, 0]), int(lm[i, 1])
+            if r <= x < W - r and r <= y < H - r:
+                px.append(a[y - r:y + r, x - r:x + r].reshape(-1, 3))
+        px = _ycc(np.vstack(px))
+        # robust: kast de 10 % mest avvikende (fregner, skygge, glans)
+        med = np.median(px, 0)
+        d = np.abs(px - med).sum(1)
+        px = px[d < np.quantile(d, 0.9)]
+        self.c_mean = px[:, 1:].mean(0)
+        self.c_cov = np.cov(px[:, 1:].T) + np.eye(2) * 2e-5
+        self.c_inv = np.linalg.inv(self.c_cov)
+        self.y_mean, self.y_std = float(px[:, 0].mean()), float(px[:, 0].std() + 0.02)
+
+    def likelihood(self, rgb: np.ndarray) -> np.ndarray:
+        """0..1 per piksel: hvor sannsynlig er det at dette er hud."""
+        y = _ycc(rgb.reshape(-1, 3))
+        dc = y[:, 1:] - self.c_mean
+        m2 = np.einsum("ni,ij,nj->n", dc, self.c_inv, dc)
+        pc = _smoothstep(1 - (np.sqrt(m2) - 3.0) / 2.5)
+        # for lyst (blondt/hvitt har, overeksponert) eller for morkt (morkt har, skygge)
+        zy = (y[:, 0] - self.y_mean) / self.y_std
+        py = _smoothstep(1 - (zy - 2.2) / 1.5) * _smoothstep(1 - (-zy - 3.0) / 1.5)
+        return (pc * py).reshape(rgb.shape[:-1])
+
+
+def _skin_gate(self, out, cov, photo, tex_size):
+    """Fjerner alt som ikke er hud (har, vegg, harde lysflekker) fra kantene av fotoomradet
+    - der tar malen (farget til din hudfarge) over. Bryn/oyne/munn i midten beholdes."""
+    W, H = tex_size
+    self.skin_model = SkinModel(photo, self.photo_full)
+    like = self.skin_model.likelihood(out)
+    # beskyttet indre ansikt i UV (polygon gjennom INNER_MP-punktene)
+    if getattr(self, "L_uv", None) is None:
+        self.L_uv = landmark_uvs(self.fm, self.L)
+    pos = {int(i): k for k, i in enumerate(self.valid)}
+    poly = [self.L_uv[pos[i]] * [W - 1, H - 1] for i in INNER_MP if i in pos and not np.isnan(self.L_uv[pos[i], 0])]
+    from PIL import ImageDraw
+    inner = Image.new("L", (W, H), 0)
+    if len(poly) >= 3:
+        pts = np.array(poly)
+        c = pts.mean(0)
+        ang = np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0])
+        pts = pts[np.argsort(ang)]
+        ImageDraw.Draw(inner).polygon([tuple(p) for p in pts], fill=255)
+        inner = inner.filter(ImageFilter.GaussianBlur(W / 200))
+    inner = np.asarray(inner, np.float32) / 255.0
+    gate = np.maximum(inner, like)
+    # myk kant og ingen enkeltpiksel-stoy
+    g = Image.fromarray((gate * 255).astype(np.uint8), "L").resize((512, 512), Image.BILINEAR)
+    g = g.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(2)).resize((W, H), Image.BILINEAR)
+    gate = np.minimum(gate, np.asarray(g, np.float32) / 255.0 + inner)
+    self.last_gate = gate
+    return out, (cov * np.clip(gate, 0, 1)).astype(np.float32)
+
+
+OwnFit._skin_gate = _skin_gate
+
+
+# ---------------------------------------------------------------------------
+# Har: bruk frisyren fra en annen spiller (face-mappe)
+def _scalp_box(fm: Fmdl):
+    P = np.vstack([fm.positions(fm.meshes[i]) for i in shape.skin_meshes(fm)])
+    top = P[:, 1].max()
+    s = P[P[:, 1] > top - 0.10]                 # hodeskallen over oyehoyde
+    lo = np.percentile(s, 2, axis=0)
+    hi = np.percentile(s, 98, axis=0)
+    lo[1] = top - 0.10
+    hi[1] = top
+    return lo, hi
+
+
+def fit_hair_to_head(hair: Fmdl, donor_face: Fmdl, new_face: Fmdl):
+    """Flytter/skalerer frisyren fra giverhodet sa den passer pa det nye hodet."""
+    lo_d, hi_d = _scalp_box(donor_face)
+    lo_n, hi_n = _scalp_box(new_face)
+    scale = (hi_n - lo_n) / np.maximum(hi_d - lo_d, 1e-4)
+    scale[1] = np.sqrt(scale[0] * scale[2])     # hoyden folger snittet (ikke strekk haret)
+    for m in hair.meshes:
+        if m.vertex_count == 0 or m.pos_offset is None:
+            continue
+        p = hair.positions(m)
+        if len(np.unique(p.round(5), axis=0)) <= 1:
+            continue
+        c_d = np.array([(lo_d[0] + hi_d[0]) / 2, hi_d[1], (lo_d[2] + hi_d[2]) / 2])
+        c_n = np.array([(lo_n[0] + hi_n[0]) / 2, hi_n[1], (lo_n[2] + hi_n[2]) / 2])
+        new = (p - c_d) * scale + c_n
+        hair.set_positions(m, new.astype(np.float32))
+        hair.recompute_normals(m, p, new)
+
+
+def swap_hair(player_dir, donor_dir, player_id: str, hair_color=None, hide_beard=True) -> dict:
+    """Bytter frisyren i en eksportert spillermappe med frisyren til donor_dir (en
+    face-mappe med #Win/face.fpk og sourceimages). Returnerer info."""
+    import facecore as fc
+    from pathlib import Path
+    from fmdl import fpk_read, fpk_rebuild
+    player_dir, donor_dir = Path(player_dir), Path(donor_dir)
+    fpk = player_dir / "#Win" / "face.fpk"
+    dfpk = donor_dir / "#Win" / "face.fpk"
+    if not dfpk.exists():
+        raise ValueError(f"Fant ikke #Win/face.fpk i {donor_dir}")
+    hair = Fmdl(fpk_read(dfpk, "hair_high.fmdl"))
+    new_face = Fmdl(fpk_read(fpk, "face_high.fmdl"))
+    donor_face = Fmdl(fpk_read(dfpk, "face_high.fmdl"))
+    fit_hair_to_head(hair, donor_face, new_face)
+    info = {"frisyre fra": donor_dir.name}
+    if hide_beard:
+        nb = hide_beard_parts(hair, new_face)
+        if nb:
+            info["skjegg-biter skjult i frisyren"] = str(nb)
+    fc.retarget_textures(hair, player_id)
+    # teksturene frisyren bruker: kopier fra giveren (og farg om onskelig)
+    src_tex = donor_dir / "sourceimages" / "#windx11"
+    dst_tex = player_dir / "sourceimages" / "#windx11"
+    dst_tex.mkdir(parents=True, exist_ok=True)
+    import shutil
+    needed = {Path(n).stem for n, pth in hair.texture_refs() if "/face/real/" in pth}
+    copied = []
+    for stem in sorted(needed):
+        if stem.startswith("face_"):
+            continue  # ansiktsteksturene er vare egne
+        f = src_tex / f"{stem}.ftex"
+        if f.exists():
+            shutil.copy2(f, dst_tex / f.name)
+            copied.append(f.name)
+            if hair_color and "_bsm" in stem:
+                from ftex import dds_to_ftex, ftex_to_image
+                img = fc.recolor_hair_texture(ftex_to_image(f), hair_color)
+                tmp = dst_tex / f"{stem}.dds"
+                tmp.write_bytes(fc.dds_with_mips(img))
+                dds_to_ftex(tmp, f, dst_tex / f.name)
+                tmp.unlink()
+    info["harteksturer"] = ", ".join(copied)
+    fpk_rebuild(fpk, {"hair_high.fmdl": bytes(hair.data)}, fpk)
+    return info
+
+
+def hair_for_preview(fit: "OwnFit", base_fpk, donor_dir=None):
+    """(har-Fmdl pa det nye hodet, harteksturbilde) til forhandsvisning."""
+    from pathlib import Path
+    from fmdl import fpk_read
+    import facecore as fc
+    if donor_dir:
+        dfpk = Path(donor_dir) / "#Win" / "face.fpk"
+        hair = Fmdl(fpk_read(dfpk, "hair_high.fmdl"))
+        new_face = Fmdl(bytes(fit.fm.data))
+        shape.apply_field(new_face, fit.field, shape.rigid_meshes(new_face))
+        fit_hair_to_head(hair, Fmdl(fpk_read(dfpk, "face_high.fmdl")), new_face)
+        tex_dir = Path(donor_dir) / "sourceimages" / "#windx11"
+    else:
+        hair = Fmdl(fpk_read(base_fpk, "hair_high.fmdl"))
+        shape.apply_field(hair, fit.field)
+        tex_dir = Path(base_fpk).parent.parent / "sourceimages" / "#windx11"
+    hide_beard_parts(hair, Fmdl(bytes(fit.fm.data)))
+    # tekstur per mesh (noen frisyrer bruker hair_parts_bsm, andre hair_parts_bsm_alp)
+    texs = {}
+    for m in hair.meshes:
+        try:
+            name = Path(hair.mesh_textures(m).get("Base_Tex_SRGB", "")).stem
+        except Exception:  # noqa: BLE001
+            name = ""
+        f = tex_dir / f"{name}.ftex"
+        if name and f.exists():
+            if name not in texs:
+                img = fc.load_rgba(str(f))
+                fa = tex_dir / f"{name}_alp.ftex"
+                if not name.endswith("_alp") and fa.exists():   # alfa ligger i _alp-varianten
+                    a = fc.load_rgba(str(fa)).getchannel("A").resize(img.size)
+                    img = Image.merge("RGBA", (*img.convert("RGB").split(), a))
+                texs[name] = img
+            texs[m.index] = texs[name]
+    return hair, texs
+
+
+
+def _draw_hair(img, skin_cov, skin_z, hair, hair_rgb, c, R, sc, cw, size):
+    """Tegner haret (alfa-kort) oppa hodet i forhandsvisningen."""
+    hfm, texs = hair
+    cache = {}
+    out = img.copy()
+    zb = np.where(skin_cov, skin_z, -np.inf)
+    for m in hfm.meshes:
+        if m.vertex_count == 0 or m.pos_offset is None or hfm.uvs(m) is None:
+            continue
+        p = hfm.positions(m)
+        if len(np.unique(p.round(5), axis=0)) <= 1 or m.index not in texs:
+            continue
+        key = id(texs[m.index])
+        if key not in cache:
+            Hx = np.asarray(texs[m.index].convert("RGBA"), np.float32) / 255.0
+            if hair_rgb is not None:
+                import facecore as fc
+                Hx[..., :3] = fc.recolor(Hx[..., :3], hair_rgb)
+            cache[key] = Hx
+        H = cache[key]
+        hh, hw = H.shape[:2]
+        Q = (p - c) @ R.T
+        xy = np.stack([Q[:, 0] * sc + cw / 2, size / 2 - Q[:, 1] * sc], 1)
+        att, z, cv = render3d.rasterize(xy, Q[:, 2], hfm.faces(m), hfm.uvs(m).astype(np.float32), (cw, size))
+        rgba = render3d.sample(H, att[..., 0] * (hw - 1), att[..., 1] * (hh - 1))
+        show = cv & (z >= zb - 0.002) & (rgba[..., 3] > 0.35)
+        out[show] = np.clip(rgba[show, :3] * 0.9, 0, 1)
+        zb = np.where(show, z, zb)
+    return out
+
+
+def hide_beard_parts(hair: Fmdl, face_ref: Fmdl) -> int:
+    """Skjuler skjegg/bart-biter som ligger i samme mesh som haret: hver sammenhengende
+    del av meshen som stort sett ligger rundt munn/hake/kjeve foran samles i ett punkt."""
+    ref = dense.beard_reference(face_ref, shape.load_template_pts())
+    nose_y, chin, face_z = ref["nose_y"], ref["chin"], ref["face_z"]
+    hidden = 0
+    for m in hair.meshes:
+        if m.vertex_count < 10 or m.pos_offset is None:
+            continue
+        p = hair.positions(m)
+        if len(np.unique(p.round(4), axis=0)) <= 1:
+            continue
+        f = hair.faces(m)
+        par = np.arange(len(p))
+
+        def find(a):
+            while par[a] != a:
+                par[a] = par[par[a]]
+                a = par[a]
+            return a
+        for a, b, c in f:
+            ra, rb, rc = find(a), find(b), find(c)
+            par[rb] = ra
+            par[find(rc)] = ra
+        roots = np.array([find(i) for i in range(len(p))])
+        zone = (p[:, 1] < nose_y + 0.005) & (p[:, 1] > chin[1] - 0.03) & (p[:, 2] > face_z - 0.045)
+        new = p.copy()
+        changed = False
+        for r in np.unique(roots):
+            sel = roots == r
+            if zone[sel].mean() > 0.6:
+                new[sel] = p[sel].mean(0) - [0, 0, 0.03]
+                changed = True
+                hidden += 1
+        if changed:
+            hair.set_positions(m, new.astype(np.float32))
+    return hidden
+
+
+# ---------------------------------------------------------------------------
+# Anbefalte basismaler (testet: rene hudmesher, ingen sommer/striper ved orene)
+RECOMMENDED_BASES = ["108402", "170416", "107985", "170374"]
+
+
+def find_recommended_bases(roots, max_dirs=200000) -> dict:
+    """{ID: mappe} for de anbefalte basisene som finnes under roots."""
+    import os
+    from pathlib import Path
+    found = {}
+    want = set(RECOMMENDED_BASES)
+    n = 0
+    for root in roots:
+        if not root or not Path(root).exists():
+            continue
+        for dirpath, dirnames, _files in os.walk(root):
+            n += 1
+            if n > max_dirs:
+                return found
+            for d in list(dirnames):
+                if d in want and d not in found:
+                    p = Path(dirpath) / d
+                    if (p / "#Win" / "face.fpk").exists():
+                        found[d] = p
+            if len(found) == len(want):
+                return found
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Detaljer: normalkart (face_nrm) fra fotoet - porer, stubb, sma folder fra DITT ansikt
+def detail_normal_map(face: Image.Image, mask: np.ndarray, template_nrm: Image.Image,
+                      strength=2.2, keep_template=0.35) -> Image.Image:
+    """Lager face_nrm: der fotoet dekker ansiktet brukes smadetaljer fra fotoet
+    (hoypass av lysstyrken som hoyde), ellers malens normalkart.
+    Format som spillets: R = X, G = Y (tangentrom), B = 0, A = 255 (DXT5)."""
+    W, H = face.size
+    tn = np.asarray(template_nrm.convert("RGBA").resize((W, H), Image.BILINEAR), np.float32) / 255.0
+    L = np.asarray(face.convert("L"), np.float32) / 255.0
+    s1 = W / 1024.0
+    lo = np.asarray(Image.fromarray((L * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(4 * s1)), np.float32) / 255.0
+    fine = np.asarray(Image.fromarray((L * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7 * s1)), np.float32) / 255.0
+    h = np.clip(fine - lo, -0.12, 0.12)
+    gx = np.gradient(h, axis=1)
+    gy = np.gradient(h, axis=0)
+    k = strength * 10.0 / s1
+    nx = np.clip(-k * gx, -0.5, 0.5)
+    ny = np.clip(k * gy, -0.5, 0.5)
+    tx, ty = tn[..., 0] * 2 - 1, tn[..., 1] * 2 - 1
+    m = np.clip(mask, 0, 1)
+    ox = (keep_template * tx + nx) * m + tx * (1 - m)
+    oy = (keep_template * ty + ny) * m + ty * (1 - m)
+    out = np.zeros((H, W, 4), np.float32)
+    out[..., 0] = np.clip(ox * 0.5 + 0.5, 0, 1)
+    out[..., 1] = np.clip(oy * 0.5 + 0.5, 0, 1)
+    out[..., 3] = 1.0
+    return Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
+def write_detail_normal(player_dir, base_tex_dir, face: Image.Image, mask) -> str | None:
+    """Skriver <spiller>/sourceimages/#windx11/face_nrm.ftex med detaljer fra fotoet."""
+    from pathlib import Path
+    import facecore as fc
+    from ftex import dds_to_ftex
+    src = Path(base_tex_dir) / "face_nrm.ftex"
+    if not src.exists():
+        return None
+    m = np.asarray(mask, np.float32)
+    if m.max() > 1.5:
+        m = m / 255.0
+    if m.shape[::-1] != face.size:
+        m = np.asarray(Image.fromarray((np.clip(m, 0, 1) * 255).astype(np.uint8)).resize(face.size), np.float32) / 255.0
+    nrm = detail_normal_map(face, m, fc.load_rgba(str(src)))
+    dst = Path(player_dir) / "sourceimages" / "#windx11"
+    tmp = dst / "face_nrm.dds"
+    tmp.write_bytes(fc.dds_with_mips(nrm))
+    dds_to_ftex(tmp, src, dst / "face_nrm.ftex")
+    tmp.unlink()
+    return str(dst / "face_nrm.ftex")
+
+
+# ---------------------------------------------------------------------------
+# Bedre auto-punkter
+def skin_hairline(photo: Image.Image, lm: np.ndarray, skin: "SkinModel | None" = None):
+    """Harfestet midt pa pannen: gar oppover fra pannepunktet (MediaPipe 151 -> 10)
+    til huden slutter (hudmodell), i stedet for a gjette ut fra kontrast."""
+    skin = skin or SkinModel(photo, lm)
+    a = np.asarray(photo.convert("RGB"), np.float32) / 255.0
+    H, W = a.shape[:2]
+    x0, y0 = lm[151, :2]
+    x1, y1 = lm[10, :2]
+    d = np.array([x1 - x0, y1 - y0])
+    step = d / (np.linalg.norm(d) + 1e-9)
+    fw = float(np.ptp(lm[[234, 454], 0]))
+    r = max(2, int(fw * 0.012))
+    last_skin = np.array([x0, y0])
+    p = np.array([x0, y0], float)
+    miss = 0
+    for _ in range(int(fw * 0.8)):
+        p = p + step
+        xi, yi = int(p[0]), int(p[1])
+        if not (r <= xi < W - r and r <= yi < H - r):
+            break
+        patch = a[yi - r:yi + r, xi - r:xi + r].reshape(-1, 3)
+        if np.median(skin.likelihood(patch)) > 0.4:
+            last_skin = p.copy()
+            miss = 0
+        else:
+            miss += 1
+            if miss > r * 2:
+                break
+    return [float(last_skin[0]), float(last_skin[1])]
+
+
+def profile_quality(fit: "OwnFit") -> str | None:
+    """Advarsel hvis profilpunktene ikke stemmer med fotoet forfra (feil punkt/skjevt bilde)."""
+    pr = fit.profile
+    if pr is None:
+        return None
+    names = {1: "neserot", 2: "nesetupp", 3: "overleppe", 4: "underleppe", 5: "hakebunn"}
+    if getattr(pr, "dropped", None):
+        return ("Profilpunkt som bommet ble hoppet over automatisk: "
+                + ", ".join(names[k] for k in pr.dropped) + ". Sjekk gjerne profilbildet.")
+    errs = []
+    for k, mp in PROFILE_TO_MP.items():
+        y = pr.a * pr.pts[k, 1] + pr.b
+        errs.append(abs(y - fit.T[mp, 1]) * 1000)
+    worst = int(np.argmax(errs))
+    if max(errs) > 5:
+        return (f"Profilpunktet «{names[list(PROFILE_TO_MP)[worst]]}» passer ikke med fotoet forfra "
+                f"({max(errs):.0f} mm). Sjekk det i profilbildet.")
+    return None

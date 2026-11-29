@@ -310,6 +310,12 @@ class App:
         ttk.Scale(oh, from_=0.0, to=1.0, variable=self.own_detail, length=110).pack(side=tk.LEFT, padx=4)
         ttk.Checkbutton(oh, text="Kinn/orer fra profilbildet", variable=self.own_side_tex).pack(side=tk.LEFT, padx=4)
         ttk.Button(oh, text="Vis 3D (forfra/skratt/side)", command=self.show_own_head).pack(side=tk.LEFT, padx=6)
+        ttk.Button(oh, text="Anbefalt basis...", command=self.pick_recommended_base).pack(side=tk.LEFT, padx=4)
+        self.hair_donor = ""
+        self.hair_donor_lbl = tk.StringVar(value="Frisyre: fra basis")
+        ttk.Button(oh, text="Frisyre fra annen spiller...", command=self.pick_hair_donor).pack(side=tk.LEFT, padx=4)
+        ttk.Button(oh, text="Basisens frisyre", command=lambda: self.set_hair_donor("")).pack(side=tk.LEFT, padx=2)
+        ttk.Label(oh, textvariable=self.hair_donor_lbl).pack(side=tk.LEFT, padx=4)
 
         # har
         hf = ttk.LabelFrame(root, text="Har")
@@ -630,6 +636,8 @@ class App:
                 f = tmpl.width / self.template_img.width
                 tpts = [[x * f, y * f] for x, y in self.tmpl.pts]
                 st = self.settings()
+                # Eget hode: hele hodet (orer, hals, panne) skal ha samme hudfarge som fotoet
+                st.color_mode, st.color_amount = "template_to_photo", max(st.color_amount, 1.0)
                 self.root.config(cursor="watch"); self.root.update()
                 try:
                     _face, projected, rep = ownhead.auto_correct(
@@ -639,6 +647,9 @@ class App:
                 finally:
                     self.root.config(cursor="")
                 self.check_report = ownhead.report_text(rep) + "\n" + ownhead.shape_report(self.fit)
+                pq = ownhead.profile_quality(self.fit)
+                if pq:
+                    self.check_report += "\nADVARSEL: " + pq
                 self.hint.set(self.check_report.replace("\n", "   "))
                 self.result, self.result_mask = fc.build_face(self.photo.img, tmpl, self.photo.pts, tpts, st,
                                                               projected=projected)
@@ -691,6 +702,53 @@ class App:
         finally:
             self.root.config(cursor="")
 
+    def pick_recommended_base(self):
+        """Finner de anbefalte basismalene (108402, 170416, 107985, 170374) i livecpk/templates."""
+        roots = (self._config().get("template_roots") or list(self.DEFAULT_ROOTS)) + [str(templates.OWN_TEMPLATES)]
+        self.root.config(cursor="watch"); self.root.update()
+        try:
+            found = ownhead.find_recommended_bases(roots)
+        finally:
+            self.root.config(cursor="")
+        if not found:
+            messagebox.showinfo("Fant ingen anbefalt basis",
+                                "Fant ingen av " + ", ".join(ownhead.RECOMMENDED_BASES) + ".\n\n"
+                                "Legg mappene (f.eks. fra basismaler.zip) i app\\templates, "
+                                "eller velg en mappe under 'Finn beste mal...'.")
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Velg basis (gir bare nettet - formen kommer fra bildene)")
+        for pid in ownhead.RECOMMENDED_BASES:
+            if pid in found:
+                def choose(p=found[pid]):
+                    tex = templates._tex_path(p)
+                    win.destroy()
+                    self.load_template(str(tex))
+                ttk.Button(win, text=f"{pid}   ({found[pid]})", command=choose).pack(fill=tk.X, padx=8, pady=3)
+
+    def set_hair_donor(self, path):
+        self.hair_donor = path or ""
+        self.hair_donor_lbl.set("Frisyre: " + (Path(path).name if path else "fra basis"))
+
+    def pick_hair_donor(self):
+        """Velg en face-mappe (spiller-ID-mappa med #Win\\face.fpk) som frisyren hentes fra."""
+        d = filedialog.askdirectory(title="Velg face-mappa til spilleren med frisyren (mappa med #Win og sourceimages)")
+        if not d:
+            return
+        p = Path(d)
+        if not (p / "#Win" / "face.fpk").exists():
+            # brukeren valgte kanskje #Win eller sourceimages
+            for cand in (p.parent, p.parent.parent):
+                if (cand / "#Win" / "face.fpk").exists():
+                    p = cand
+                    break
+        if not (p / "#Win" / "face.fpk").exists():
+            messagebox.showerror("Fant ikke frisyre", "Fant ikke #Win\\face.fpk i den mappa.")
+            return
+        self.set_hair_donor(str(p))
+        if self.fit is not None and isinstance(self.fit, ownhead.OwnFit) and self.result is not None:
+            self.show_own_head()
+
     def show_own_head(self):
         """Lager tekstur + eget hode og viser det i et eget vindu."""
         if self.photo.img is None or self.template_img is None:
@@ -700,8 +758,17 @@ class App:
             self.own_head.set(True)
         if not self.preview() or self.fit is None:
             return
-        img = ownhead.preview_render(self.fit, self.result, 520) if isinstance(self.fit, ownhead.OwnFit) \
-            else dense.preview_render(self.fit, self.result, 520)
+        if isinstance(self.fit, ownhead.OwnFit):
+            hair = None
+            try:
+                src = fc.template_player_dir(self.template_path)
+                hair = ownhead.hair_for_preview(self.fit, src / "#Win" / "face.fpk", self.hair_donor or None)
+            except Exception as e:  # noqa: BLE001
+                print("Har i forhandsvisning feilet:", e)
+            img = ownhead.preview_render(self.fit, self.result, 520, hair=hair,
+                                         hair_rgb=self.hair_color if self.hair_on.get() else None)
+        else:
+            img = dense.preview_render(self.fit, self.result, 520)
         win = tk.Toplevel(self.root)
         win.title("Eget hode - 3D-forhandsvisning")
         photo = ImageTk.PhotoImage(img)
@@ -787,6 +854,23 @@ class App:
             messagebox.showinfo("Ferdig", msg)
 
     def _export_to(self, out, player_id=None):
+        files = self._export_base(out, player_id)
+        if isinstance(self.fit, ownhead.OwnFit) and getattr(self, "result_mask", None) is not None:
+            try:
+                nrm = ownhead.write_detail_normal(Path(out) / (player_id or self.pid.get()),
+                                                  Path(self.template_path).parent, self.result, self.result_mask)
+                if nrm:
+                    files["normalkart"] = nrm
+            except Exception as e:  # noqa: BLE001
+                print("Normalkart feilet:", e)
+        if getattr(self, "hair_donor", "") and isinstance(self.fit, ownhead.OwnFit):
+            pid = player_id or self.pid.get()
+            files.update(ownhead.swap_hair(Path(out) / pid, self.hair_donor, pid,
+                                           hair_color=self.hair_color if self.hair_on.get() else None,
+                                           hide_beard=self.vars["remove_beard"].get() >= 0.5))
+        return files
+
+    def _export_base(self, out, player_id=None):
         return fc.export_player(
                 self.result, self.template_path, out, player_id or self.pid.get(),
                 front_pts=self.photo.pts if self.make_shape.get() else None,

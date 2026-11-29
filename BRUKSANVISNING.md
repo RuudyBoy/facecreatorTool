@@ -132,6 +132,15 @@ Nytt i v0.8.3 (glatt form):
 - Sidene av nesa og kinnene mot ørene får tekstur fra profilbildet i stedet for et utstrakt foto forfra.
 - Testet på flere ulike ansikter (lys og mørk hud), ikke bare ett. Det tar 1–3 minutter per ansikt.
 
+Nytt i v0.9:
+- **Ingen hvite flekker:** En hudmodell måler hudfargen din i fotoet (kinn, panne og nese). Bare piksler som faktisk er hud tas fra bildene, mens hår, vegg og hvite lysflekker holdes ute. Bryn, øyne og munn beholdes alltid.
+- **Samme hudfarge overalt:** Ører, hals og hodebunn fargelegges fullt mot hudfargen i fotoet.
+- **Frisyre fra annen spiller:** Trykk «Frisyre fra annen spiller…» og velg en face-mappe (spiller-ID-mappa). Frisyren tilpasses hodet ditt, skjegg-biter i den skjules, og den vises i «Vis 3D». «Basisens frisyre» går tilbake.
+- **Hårfarge:** Fargen virker nå på alle hårteksturene (hair_parts_bsm, hair_parts_bsm_alp og hair_bsm_alp), ikke bare én.
+- **Anbefalt basis…:** Finner 108402, 170416, 107985 og 170374 i livecpk eller app\templates. Pakk ut basismaler.zip i app\templates hvis du ikke har dem.
+- **Normalkart:** face_nrm får porer og hud-detaljer fra fotoet ditt i stedet for basisens.
+- **Auto-punkter:** Hårfestet finnes også med hudmodellen, og den laveste av de to metodene brukes. Profilpunkter som ikke stemmer med fotoet forfra hoppes over automatisk, og du får en advarsel.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

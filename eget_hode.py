@@ -66,21 +66,29 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     tmpl = upscale_template(tmpl)
     tpts = shape.load_template_pts()
     tpts = [[x * tmpl.width / 1024.0, y * tmpl.height / 1024.0] for x, y in tpts]
-    settings_tex = fc.Settings(color_mode="template_to_photo")
+    settings_tex = fc.Settings(color_mode="template_to_photo", color_amount=1.0)
     log("Lager tekstur (%dx%d) fra begge bildene og kontrollerer den mot 3D-hodet ..." % tmpl.size)
     face, _proj, report = ownhead.auto_correct(
         fit, front, tmpl.size, lambda pr: fc.build_face(front, tmpl, pts22, tpts, settings_tex, projected=pr)[0],
         hairline_px=pts22[0], log=log)
+    _f2, face_mask = fc.build_face(front, tmpl, pts22, tpts, settings_tex, projected=_proj)
     log(ownhead.report_text(report))
     log(ownhead.shape_report(fit))
+    pq = ownhead.profile_quality(fit)
+    if pq:
+        log("ADVARSEL: " + pq)
     log("Eksporterer spillermappe ...")
     files = fc.export_player(face, str(tex_path), out, player_id, front_pts=pts22, side_pts=side_pts,
                              template_pts=tpts, field=fit.field, hide_beard=True)
+    nrm = ownhead.write_detail_normal(Path(out) / player_id, tex_path.parent, face, face_mask)
+    if nrm:
+        files["normalkart"] = nrm
     prev = Path(out) / player_id / "preview"
     prev.mkdir(parents=True, exist_ok=True)
     ownhead.preview_render(fit, face, 520).save(prev / "eget_hode.png")
     files["forhandsvisning"] = str(prev / "eget_hode.png")
-    (prev / "kontroll.txt").write_text(ownhead.report_text(report) + "\n" + ownhead.shape_report(fit), encoding="utf-8")
+    (prev / "kontroll.txt").write_text(ownhead.report_text(report) + "\n" + ownhead.shape_report(fit)
+                                           + ("\n" + pq if pq else ""), encoding="utf-8")
     return files, fit, face
 
 

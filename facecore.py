@@ -653,15 +653,20 @@ def export_player(face: Image.Image, template_tex_path: str, out_dir, player_id:
     for f in tex_src.glob("*.ftex"):
         if f.stem != "face_bsm_alp":
             shutil.copy2(f, dst_tex / f.name)
-    hair_tex = tex_src / "hair_parts_bsm_alp.ftex"
-    if hair_color and hair_tex.exists():
+    if hair_color:
+        # alle fargeteksturer for haret (noen maler bruker hair_parts_bsm, andre
+        # hair_parts_bsm_alp eller hair_bsm_alp) - ellers ser man ingen endring i spillet
         from ftex import dds_to_ftex, ftex_to_image
-        img = recolor_hair_texture(ftex_to_image(hair_tex), hair_color)
-        tmp_dds = dst_tex / "hair_parts_bsm_alp.dds"
-        tmp_dds.write_bytes(dds_with_mips(img))
-        dds_to_ftex(tmp_dds, hair_tex, dst_tex / "hair_parts_bsm_alp.ftex")
-        tmp_dds.unlink()
-        files["har"] = str(dst_tex / "hair_parts_bsm_alp.ftex")
+        done = []
+        for hair_tex in sorted(tex_src.glob("hair*_bsm*.ftex")):
+            img = recolor_hair_texture(ftex_to_image(hair_tex), hair_color)
+            tmp_dds = dst_tex / (hair_tex.stem + ".dds")
+            tmp_dds.write_bytes(dds_with_mips(img))
+            dds_to_ftex(tmp_dds, hair_tex, dst_tex / hair_tex.name)
+            tmp_dds.unlink()
+            done.append(hair_tex.name)
+        if done:
+            files["har"] = ", ".join(done)
     if src is None or not (src / "#Win" / "face.fpk").exists():
         files["advarsel"] = "Fant ikke #Win/face.fpk ved templaten - hodeform ikke laget."
         return files
