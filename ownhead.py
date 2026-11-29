@@ -68,6 +68,7 @@ class OwnHeadSettings:
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
     outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
     depth_3d: float = 1.0        # dybde fra 3D-ansiktsmodellen (3DDFA_V2); 0 = bare MediaPipe
+    enhance: bool = True         # sma/uskarpe bilder gjores skarpere med AI (Real-ESRGAN) for teksturen
     photo_hairline: bool = True  # harfestet fra fotoet males pa huden (lokker i panna tas ikke med)
     width_follow: float | None = 0.9  # hvor mye bredden pa kinn/kjeve folger bildet (None = som formen)
     width_scale: float = 1.0     # >1 = bredere/tykkere kinn og kjeve (oyne og munn star fast)
@@ -1185,6 +1186,9 @@ def _paint_hairline(self, out, cov, photo, tex_size, template_pts=None):
     mi = mi.filter(ImageFilter.MinFilter(kk)).filter(ImageFilter.MaxFilter(kk))
     mi = mi.resize((W, H), Image.BILINEAR).filter(ImageFilter.GaussianBlur(W / 300))
     m = np.asarray(mi, np.float32) / 255.0
+    # symmetrisk harfeste (UV-ene er speilsymmetriske): snitt av begge sider, sa en lokk
+    # eller skill pa den ene siden ikke gir skjevt harfeste
+    m = _smoothstep((0.5 * (m + m[:, ::-1]) - 0.3) / 0.4)
     # bare over brynene, ikke over oyne/bryn, og ikke helt ut ved orene
     u = (np.arange(W, dtype=np.float32) + 0.5) / W
     side = 1 - _smoothstep((np.abs(u - 0.5) - 0.28) / 0.16)

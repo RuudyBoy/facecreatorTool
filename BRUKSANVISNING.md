@@ -191,6 +191,9 @@ Nytt i v1.0 (3D-modell):
 - **3D-ansiktsmodell for dybden:** Programmet bruker nå en AI-modell (3DDFA_V2) som er trent på ekte 3D-skanninger av hoder. Den anslår hvor flatt eller rundt ansiktet er (kinn, kjeve, nese, panne) fra ett bilde forfra. Før gjettet vi dybden nesten likt for alle. Den kjører på din PC uten skjermkort og uten nye programmer. Kan slås av med haken «3D-modell for dybden».
 - **Bredde fra bildet:** Kinn, kjeve og tinninger følger bredden i bildet nesten helt (90 %), og 3D-modellen fjerner smil/uttrykk fra omrisset. Øyne og munn står fortsatt fast.
 - **Flere bilder (v1.2):** Knappen «+ Flere bilder» tar 1-5 ekstra bilder av samme person, gjerne litt fra siden (opptil ca. 55°). 3D-formen blir snittet av alle bildene. Bilder 15-45° fra siden teller mest, fordi de viser dybden. Fotoet forfra brukes alltid også speilvendt, som gjør formen stabilere selv med bare ett bilde.
+- **Frisyrekatalog (v1.3):** «Frisyre...» → «Bygg / oppdater frisyrekatalog» leser frisyrene i alle face-mappene dine (livecpk og app\templates). Etterpå viser «Frisyre...» de 8 frisyrene som ligner mest på håret i fotoet, med «Anbefalt» øverst. En gratis AI fra Google (MediaPipe) finner håret i bildet (modellen, ca. 16 MB, lastes ned første gang).
+- **Hårfeste fra bildet (v1.3):** Hårfestet males på huden slik det er i bildet, og hodebunnen får hårfargen fra bildet. Det blir symmetrisk, og tynne lokker i panna tas ikke med.
+- **Skarpere små bilder (v1.3):** Er ansiktet lite i bildet (under ca. 700 piksler bredt), gjøres det skarpere og større med AI (Real-ESRGAN, gratis) før teksturen lages. Tar ca. 15-30 sekunder. Kan slås av med haken «Små bilder: skarpere med AI».
 - Lisens: vektene er gratis til privat bruk, ikke til salg (se LISENS_3DDFA.txt).
 
 Kjente begrensninger i første versjon:

@@ -316,6 +316,8 @@ class App:
         ttk.Scale(oh2, from_=0.88, to=1.1, variable=self.own_length, length=130).pack(side=tk.LEFT, padx=4)
         ttk.Button(oh2, text="Nullstill", command=lambda: (self.own_width.set(1.0), self.own_length.set(1.0))).pack(side=tk.LEFT, padx=6)
         ttk.Label(oh2, text="(oyne og munn star fast)").pack(side=tk.LEFT)
+        self.own_enhance = tk.BooleanVar(value=True)
+        ttk.Checkbutton(oh2, text="Sma bilder: skarpere med AI", variable=self.own_enhance).pack(side=tk.LEFT, padx=8)
         self.own_3d = tk.BooleanVar(value=True)
         ttk.Checkbutton(oh2, text="3D-modell for dybden (kinn, kjeve, nese)", variable=self.own_3d).pack(side=tk.LEFT, padx=12)
 
@@ -384,7 +386,15 @@ class App:
             self.photo_path = path
             self.photo_dense = None
             self.photo.pts, self.photo.rotation = [], 0
-            self.photo.set_image(open_photo(path))
+            img = open_photo(path)
+            if self.own_enhance.get():
+                import upscale
+                self.root.config(cursor="watch"); self.root.update()
+                try:
+                    img = upscale.auto_enhance(img, log=print)
+                finally:
+                    self.root.config(cursor="")
+            self.photo.set_image(img)
             self.update_hint()
 
     def load_extra(self, paths=None):
