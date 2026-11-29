@@ -141,6 +141,11 @@ Nytt i v0.9:
 - **Normalkart:** face_nrm får porer og hud-detaljer fra fotoet ditt i stedet for basisens.
 - **Auto-punkter:** Hårfestet finnes også med hudmodellen, og den laveste av de to metodene brukes. Profilpunkter som ikke stemmer med fotoet forfra hoppes over automatisk, og du får en advarsel.
 
+Nytt i v0.9.1:
+- **Håret og ørene sklir ikke lenger av hodet.** Mange frisyrer fra andre spillere har bakhodet og ørene liggende i frisyrefila. Før ble frisyren flyttet etter feil mål, så den havnet bak og over hodet som et «ekstra hode». Nå tilpasses frisyren hodebunnen din rett utenfra og inn, og giverens ekstra hud og ører skjules (ditt eget hode brukes).
+- **Basisfrisyrer…:** Seks testede frisyrer som passer på alle egne hoder: snauklipt (170416), kort og krøllete (107985), kort med undercut (140865), kort med sideskill (126677), knute på toppen (170374) og lange dreads (108402). Pakk ut frisyrer.zip i app\templates hvis du ikke har dem i livecpk.
+- Skjegg-biter i frisyren samles nå inni hodet, så det blir ingen svarte klatter eller hvite pinner ved haka.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

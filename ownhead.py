@@ -985,34 +985,122 @@ OwnFit._skin_gate = _skin_gate
 
 # ---------------------------------------------------------------------------
 # Har: bruk frisyren fra en annen spiller (face-mappe)
-def _scalp_box(fm: Fmdl):
-    P = np.vstack([fm.positions(fm.meshes[i]) for i in shape.skin_meshes(fm)])
+def _visible(fm: Fmdl, m) -> bool:
+    return (m.vertex_count >= 10 and m.pos_offset is not None
+            and len(np.unique(fm.positions(m).round(4), axis=0)) > 1)
+
+
+def _tex_of(fm: Fmdl, m) -> str:
+    try:
+        return fm.mesh_textures(m).get("Base_Tex_SRGB", "").lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def hair_skin_meshes(hair: Fmdl) -> list[int]:
+    """Mesher i frisyren som er hud (hodebunn/orer/nakke med face_bsm-tekstur).
+    Mange modde-ansikter har hele bakhodet og orene i hair_high."""
+    return [m.index for m in hair.meshes if _visible(hair, m) and _tex_of(hair, m).startswith("face_bsm")]
+
+
+def _head_points(face: Fmdl, hair: Fmdl | None = None) -> np.ndarray:
+    P = [face.positions(face.meshes[i]) for i in shape.skin_meshes(face)]
+    if hair is not None:
+        P += [hair.positions(hair.meshes[i]) for i in hair_skin_meshes(hair)]
+    return np.vstack(P)
+
+
+def _head_center(P: np.ndarray) -> np.ndarray:
     top = P[:, 1].max()
-    s = P[P[:, 1] > top - 0.10]                 # hodeskallen over oyehoyde
-    lo = np.percentile(s, 2, axis=0)
-    hi = np.percentile(s, 98, axis=0)
-    lo[1] = top - 0.10
-    hi[1] = top
-    return lo, hi
+    y = top - 0.11                                   # omtrent oyne/orer
+    s = P[np.abs(P[:, 1] - y) < 0.03]
+    return np.array([np.median(s[:, 0]), y, (np.percentile(s[:, 2], 2) + np.percentile(s[:, 2], 98)) / 2])
 
 
-def fit_hair_to_head(hair: Fmdl, donor_face: Fmdl, new_face: Fmdl):
-    """Flytter/skalerer frisyren fra giverhodet sa den passer pa det nye hodet."""
-    lo_d, hi_d = _scalp_box(donor_face)
-    lo_n, hi_n = _scalp_box(new_face)
-    scale = (hi_n - lo_n) / np.maximum(hi_d - lo_d, 1e-4)
-    scale[1] = np.sqrt(scale[0] * scale[2])     # hoyden folger snittet (ikke strekk haret)
+def _fib_dirs(n=900) -> np.ndarray:
+    i = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * i / n)
+    th = np.pi * (1 + 5 ** 0.5) * i
+    return np.stack([np.sin(phi) * np.cos(th), np.cos(phi), np.sin(phi) * np.sin(th)], 1)
+
+
+def _radius_map(P: np.ndarray, C: np.ndarray, dirs: np.ndarray):
+    """Ytterste radius til hodeoverflaten i hver retning fra C (NaN = ingen hud der)."""
+    d = P - C
+    r = np.linalg.norm(d, axis=1)
+    _, I = _knn(dirs, d / np.maximum(r, 1e-9)[:, None], 1)
+    R = np.full(len(dirs), -np.inf)
+    np.maximum.at(R, I[:, 0], r)
+    R[~np.isfinite(R)] = np.nan
+    return R
+
+
+def head_morph(donor_head: np.ndarray, new_head: np.ndarray):
+    """Lager en avbildning fra giverhodet til det nye hodet: forst flytting (hvis
+    giveren ligger litt annerledes), sa radiell justering slik at alt som ligger
+    utenpa hodet (har) beholder avstanden til hodebunnen. Returnerer f(points)."""
+    # Alle PES-hoder ligger i samme rom (samme skjelett), sa ingen flytting: en
+    # flytting beregnet fra hodetoppen bommer nar giveren har isse/bakhode i frisyren
+    # eller mangler det (det var det som fikk haret til a skli av i v0.9).
+    t = np.zeros(3)
+    D = donor_head + t
+    C = _head_center(new_head)
+    dirs = _fib_dirs()
+    rd, rn = _radius_map(D, C, dirs), _radius_map(new_head, C, dirs)
+    delta = rn - rd
+    ok = np.isfinite(delta)
+    if ok.sum() < 20:
+        delta = np.zeros(len(dirs))
+    else:
+        # retninger uten hud pa en av dem: naermeste gyldige; sa glatting
+        _, I = _knn(dirs[ok], dirs[~ok], 1)
+        delta[~ok] = delta[ok][I[:, 0]]
+        _, NB = _knn(dirs, dirs, 10)
+        for _ in range(3):
+            delta = 0.5 * delta + 0.5 * delta[NB].mean(1)
+    delta = np.clip(delta, -0.03, 0.03)
+
+    def f(p: np.ndarray) -> np.ndarray:
+        q = p + t
+        d = q - C
+        r = np.linalg.norm(d, axis=1)
+        u = d / np.maximum(r, 1e-9)[:, None]
+        Dd, I = _knn(dirs, u, 4)
+        w = 1.0 / (Dd + 1e-3)
+        w /= w.sum(1, keepdims=True)
+        dl = (delta[I] * w).sum(1)
+        return q + u * dl[:, None]
+    f.center = C
+    f.shift = t
+    f.delta = delta
+    return f
+
+
+def fit_hair_to_head(hair: Fmdl, donor_face: Fmdl, new_face: Fmdl, hide_skin=True) -> dict:
+    """Flytter frisyren fra giverhodet over pa det nye hodet (radiell tilpasning mot
+    hodebunnen). Hudbiter i frisyren (bakhode/orer fra giveren) skjules nar det nye
+    hodet selv dekker dem - ellers far man et ekstra hode med orer i spillet."""
+    donor_head = _head_points(donor_face, hair)
+    new_head = _head_points(new_face)
+    f = head_morph(donor_head, new_head)
+    skin = set(hair_skin_meshes(hair))
+    covers = new_head[:, 1].max() > donor_head[:, 1].max() - 0.02 and np.ptp(new_head[:, 2]) > 0.15
+    hidden = []
     for m in hair.meshes:
         if m.vertex_count == 0 or m.pos_offset is None:
             continue
         p = hair.positions(m)
         if len(np.unique(p.round(5), axis=0)) <= 1:
             continue
-        c_d = np.array([(lo_d[0] + hi_d[0]) / 2, hi_d[1], (lo_d[2] + hi_d[2]) / 2])
-        c_n = np.array([(lo_n[0] + hi_n[0]) / 2, hi_n[1], (lo_n[2] + hi_n[2]) / 2])
-        new = (p - c_d) * scale + c_n
+        if m.index in skin and hide_skin and covers:
+            hair.set_positions(m, np.repeat(f.center[None], len(p), 0).astype(np.float32))
+            hidden.append(m.index)
+            continue
+        new = f(p)
         hair.set_positions(m, new.astype(np.float32))
         hair.recompute_normals(m, p, new)
+    return {"flytting_mm": (f.shift * 1000).round(1).tolist(), "hud skjult": hidden,
+            "maks justering_mm": float(np.abs(f.delta).max() * 1000)}
 
 
 def swap_hair(player_dir, donor_dir, player_id: str, hair_color=None, hide_beard=True) -> dict:
@@ -1029,8 +1117,10 @@ def swap_hair(player_dir, donor_dir, player_id: str, hair_color=None, hide_beard
     hair = Fmdl(fpk_read(dfpk, "hair_high.fmdl"))
     new_face = Fmdl(fpk_read(fpk, "face_high.fmdl"))
     donor_face = Fmdl(fpk_read(dfpk, "face_high.fmdl"))
-    fit_hair_to_head(hair, donor_face, new_face)
+    fit_info = fit_hair_to_head(hair, donor_face, new_face)
     info = {"frisyre fra": donor_dir.name}
+    if fit_info["hud skjult"]:
+        info["hudbiter i frisyren skjult (bruker hodet vart)"] = ", ".join(map(str, fit_info["hud skjult"]))
     if hide_beard:
         nb = hide_beard_parts(hair, new_face)
         if nb:
@@ -1136,6 +1226,7 @@ def hide_beard_parts(hair: Fmdl, face_ref: Fmdl) -> int:
     del av meshen som stort sett ligger rundt munn/hake/kjeve foran samles i ett punkt."""
     ref = dense.beard_reference(face_ref, shape.load_template_pts())
     nose_y, chin, face_z = ref["nose_y"], ref["chin"], ref["face_z"]
+    inside = _head_center(_head_points(face_ref))   # samles inni hodet - aldri synlig
     hidden = 0
     for m in hair.meshes:
         if m.vertex_count < 10 or m.pos_offset is None:
@@ -1162,7 +1253,7 @@ def hide_beard_parts(hair: Fmdl, face_ref: Fmdl) -> int:
         for r in np.unique(roots):
             sel = roots == r
             if zone[sel].mean() > 0.6:
-                new[sel] = p[sel].mean(0) - [0, 0, 0.03]
+                new[sel] = inside
                 changed = True
                 hidden += 1
         if changed:
@@ -1175,12 +1266,28 @@ def hide_beard_parts(hair: Fmdl, face_ref: Fmdl) -> int:
 RECOMMENDED_BASES = ["108402", "170416", "107985", "170374"]
 
 
-def find_recommended_bases(roots, max_dirs=200000) -> dict:
+# Frisyrer som er testet pa egne hoder (tilpasses automatisk til hodeformen)
+HAIR_LIBRARY = {
+    "170416": "Snauklipt / buzz",
+    "107985": "Kort og krollete",
+    "140865": "Kort med undercut",
+    "126677": "Kort med sideskill",
+    "170374": "Knute pa toppen",
+    "108402": "Lange dreads",
+}
+
+
+def find_hair_library(roots, max_dirs=200000) -> dict:
+    """{ID: mappe} for frisyrene i HAIR_LIBRARY som finnes under roots."""
+    return find_recommended_bases(roots, max_dirs, want=list(HAIR_LIBRARY))
+
+
+def find_recommended_bases(roots, max_dirs=200000, want=None) -> dict:
     """{ID: mappe} for de anbefalte basisene som finnes under roots."""
     import os
     from pathlib import Path
     found = {}
-    want = set(RECOMMENDED_BASES)
+    want = set(want or RECOMMENDED_BASES)
     n = 0
     for root in roots:
         if not root or not Path(root).exists():

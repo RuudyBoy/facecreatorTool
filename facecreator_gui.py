@@ -313,7 +313,8 @@ class App:
         ttk.Button(oh, text="Anbefalt basis...", command=self.pick_recommended_base).pack(side=tk.LEFT, padx=4)
         self.hair_donor = ""
         self.hair_donor_lbl = tk.StringVar(value="Frisyre: fra basis")
-        ttk.Button(oh, text="Frisyre fra annen spiller...", command=self.pick_hair_donor).pack(side=tk.LEFT, padx=4)
+        ttk.Button(oh, text="Basisfrisyrer...", command=self.pick_library_hair).pack(side=tk.LEFT, padx=4)
+        ttk.Button(oh, text="Frisyre fra annen spiller...", command=self.pick_hair_donor).pack(side=tk.LEFT, padx=2)
         ttk.Button(oh, text="Basisens frisyre", command=lambda: self.set_hair_donor("")).pack(side=tk.LEFT, padx=2)
         ttk.Label(oh, textvariable=self.hair_donor_lbl).pack(side=tk.LEFT, padx=4)
 
@@ -726,9 +727,40 @@ class App:
                     self.load_template(str(tex))
                 ttk.Button(win, text=f"{pid}   ({found[pid]})", command=choose).pack(fill=tk.X, padx=8, pady=3)
 
+    def pick_library_hair(self):
+        """Velg en av de testede basisfrisyrene (tilpasses hodeformen automatisk)."""
+        roots = (self._config().get("template_roots") or list(self.DEFAULT_ROOTS)) + [str(templates.OWN_TEMPLATES)]
+        self.root.config(cursor="watch"); self.root.update()
+        try:
+            found = ownhead.find_hair_library(roots)
+        finally:
+            self.root.config(cursor="")
+        if not found:
+            messagebox.showinfo("Fant ingen basisfrisyrer",
+                                "Fant ingen av " + ", ".join(ownhead.HAIR_LIBRARY) + ".\n\n"
+                                "Pakk ut frisyrer.zip i app\\templates.")
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Velg frisyre (farge velges med harfarge-knappen)")
+        ttk.Button(win, text="Basisens egen frisyre",
+                   command=lambda: (win.destroy(), self.set_hair_donor(""), self._refresh_own())).pack(fill=tk.X, padx=8, pady=3)
+        for pid, name in ownhead.HAIR_LIBRARY.items():
+            if pid in found:
+                def choose(p=found[pid]):
+                    win.destroy()
+                    self.set_hair_donor(str(p))
+                    self._refresh_own()
+                ttk.Button(win, text=f"{name}   ({pid})", command=choose).pack(fill=tk.X, padx=8, pady=3)
+
+    def _refresh_own(self):
+        if self.fit is not None and isinstance(self.fit, ownhead.OwnFit) and self.result is not None:
+            self.show_own_head()
+
     def set_hair_donor(self, path):
         self.hair_donor = path or ""
-        self.hair_donor_lbl.set("Frisyre: " + (Path(path).name if path else "fra basis"))
+        name = Path(path).name if path else ""
+        name = ownhead.HAIR_LIBRARY.get(name, name)
+        self.hair_donor_lbl.set("Frisyre: " + (name if path else "fra basis"))
 
     def pick_hair_donor(self):
         """Velg en face-mappe (spiller-ID-mappa med #Win\\face.fpk) som frisyren hentes fra."""
