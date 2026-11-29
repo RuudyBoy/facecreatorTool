@@ -716,7 +716,7 @@ class App:
                 if self.photo_dense is None:
                     import autopoints
                     self.photo_dense = autopoints.dense_front(self.photo.img)
-                ranked = ownhead.rank_bases(self.photo_dense, set(found))
+                ranked = ownhead.rank_bases(self.photo_dense, set(found), has_profile=self.side.img is not None)
                 order = [p for p, _ in ranked] + [p for p in order if p not in dict(ranked)]
                 best = order[0] if order else None
             except Exception:  # noqa: BLE001

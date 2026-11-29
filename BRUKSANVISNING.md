@@ -173,6 +173,10 @@ Nytt i v0.9.6:
 - **Roligere hud:** Smilerynker, poser og harde skygger fra bildet dempes. Øyne, bryn og lepper er skarpe. Normalkartet fra bildet er svakere.
 - **Frisyre…** er tilbake med fem testede frisyrer (pakk ut frisyrer.zip i app\templates).
 
+Nytt i v0.9.7:
+- **Skjeve bilder rettes opp automatisk:** Er hodet litt vridd i bildet forfra (opptil ca. 25°), roteres ansiktet rett før formen lages, så kjeve og kinn blir symmetriske. Siden som vender bort fra kameraet hentes delvis speilvendt fra den andre siden i teksturen.
+- **Uten profilbilde** velges helst en basis med normal nese (170416), fordi 58764 har stor nese.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

@@ -327,6 +327,25 @@ class Profile:
 
 
 # ---------------------------------------------------------------------------
+def frontalize(lm: np.ndarray, max_deg=25.0):
+    """Roterer MediaPipe-punktene om loddrett akse slik at ansiktet ser rett fram.
+    Vinkelen males pa ytre oyekroker og kinnkanter (gjennomsnitt). Returnerer (punkter, grader)."""
+    P = np.asarray(lm, float).copy()
+    if len(P) < 455 or P.shape[1] < 3:
+        return P, 0.0
+    v1, v2 = P[263] - P[33], P[454] - P[234]
+    yaw = 0.5 * (np.arctan2(v1[2], v1[0]) + np.arctan2(v2[2], v2[0]))
+    yaw = float(np.clip(yaw, -np.radians(max_deg), np.radians(max_deg)))
+    if abs(yaw) < np.radians(1.0):
+        return P, float(np.degrees(yaw))
+    c = P[[33, 263, 234, 454, 1, 152]].mean(0)
+    x, z = P[:, 0] - c[0], P[:, 2] - c[2]
+    cs, sn = np.cos(yaw), np.sin(yaw)
+    P[:, 0] = c[0] + cs * x + sn * z
+    P[:, 2] = c[2] - sn * x + cs * z
+    return P, float(np.degrees(yaw))
+
+
 class OwnFit(dense.Fit):
     """Samme grensesnitt som dense.Fit (field, project_texture), men lager
     hodeformen helt fra bildene."""
@@ -346,13 +365,16 @@ class OwnFit(dense.Fit):
         Q = photo_lm[self.valid]
         stable = np.array([i not in dense.UNSTABLE for i in self.valid])
 
+        # 0) hodet litt vridd i bildet (yaw): roter punktene rett forfra for formen
+        #    (teksturen bruker fortsatt de ekte punktene i bildet)
+        shape_lm, self.yaw_deg = frontalize(photo_lm)
         # 1) ditt ansikt i modellens koordinater (alle 478 punkter)
-        q2 = photo_lm[:, :2] * [1, -1]
+        q2 = shape_lm[:, :2] * [1, -1]
         sc, R, t = dense._similarity(q2[self.valid][stable], L[stable, :2])
         self.photo_to_model = (sc, R, t)
         T = np.zeros((len(photo_lm), 3))
         T[:, :2] = (sc * (R @ q2.T)).T + t
-        T[:, 2] = -photo_lm[:, 2] * sc * s.depth_scale
+        T[:, 2] = -shape_lm[:, 2] * sc * s.depth_scale
         # dybden festes ved sidene av ansiktet (foran orene), slik at hodeskallen,
         # orene og halsen star der de skal, og nese/munn/hake far sin egen dybde
         side_ok = [k for k, i in enumerate(self.valid) if i in SIDE_MP]
@@ -1060,7 +1082,32 @@ def _skin_gate(self, out, cov, photo, tex_size):
         out = _calm_skin(self, out, W, H)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        out = _mirror_far_side(self, out, W, H)
+    except Exception:  # noqa: BLE001
+        pass
     return out, (cov * np.clip(gate, 0, 1)).astype(np.float32)
+
+
+def _mirror_far_side(self, out, W, H):
+    """Hodet vridd i bildet: siden som vender bort blir sammenklemt og skjev. Den siden
+    hentes (delvis) speilvendt fra siden som vender mot kameraet. UV-ene er speilsymmetriske."""
+    yaw = getattr(self, "yaw_deg", 0.0)
+    if abs(yaw) < 3.0:
+        return out
+    pos = {int(i): k for k, i in enumerate(self.valid)}
+    far_lm = 263 if yaw > 0 else 33
+    if far_lm not in pos or np.isnan(self.L_uv[pos[far_lm], 0]):
+        return out
+    far_right = self.L_uv[pos[far_lm], 0] > 0.5
+    a = np.asarray(out, np.float32)
+    mir = a[:, ::-1]
+    u = (np.arange(W, dtype=np.float32) + 0.5) / W
+    d = (u - 0.5) if far_right else (0.5 - u)          # >0 pa siden som vender bort
+    side = _smoothstep((d - 0.04) / 0.12)
+    w = float(np.clip((abs(yaw) - 3.0) / 9.0, 0, 1)) * 0.85
+    k = (side * w)[None, :, None]
+    return (a * (1 - k) + mir * k).astype(np.asarray(out).dtype)
 
 
 BROW_MP = [70, 63, 105, 66, 107, 46, 53, 52, 65, 55, 336, 296, 334, 293, 300, 276, 283, 282, 295, 285]
@@ -1394,7 +1441,12 @@ def face_proportions(lm) -> np.ndarray:
     return np.array([d(234, 454), d(172, 397), d(10, 152), d(2, 152), d(129, 358), d(149, 378)])
 
 
-def rank_bases(photo_lm, available=None) -> list[tuple[str, float]]:
+# uten profilbilde beholdes basisens nese: 58764 har stor nese, sa den velges da bare
+# nar proporsjonene passer klart bedre
+NOSE_PENALTY_NO_PROFILE = {"58764": 3.0}
+
+
+def rank_bases(photo_lm, available=None, has_profile=True) -> list[tuple[str, float]]:
     """Basisene sortert etter hvor godt proporsjonene passer bildet forfra (best forst)."""
     m = face_proportions(photo_lm)
     sc = np.array([0.08, 0.08, 0.10, 0.05, 0.04, 0.05])
@@ -1402,7 +1454,10 @@ def rank_bases(photo_lm, available=None) -> list[tuple[str, float]]:
     for pid, b in BASE_SHAPES.items():
         if available is not None and pid not in available:
             continue
-        out.append((pid, float((((m - np.array(b)) / sc) ** 2).sum())))
+        score = float((((m - np.array(b)) / sc) ** 2).sum())
+        if not has_profile:
+            score += NOSE_PENALTY_NO_PROFILE.get(pid, 0.0)
+        out.append((pid, score))
     return sorted(out, key=lambda t: t[1])
 
 
