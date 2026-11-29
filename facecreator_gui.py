@@ -22,6 +22,7 @@ import facecore as fc
 import ownhead
 import shape
 import templates
+import hairlib
 
 BALD = "__skallet__"   # frisyrevalg: ingen frisyre, harbunnen males som hud
 
@@ -779,15 +780,46 @@ class App:
                    command=lambda: (win.destroy(), self.set_hair_donor(""), self._refresh_own())).pack(fill=tk.X, padx=8, pady=3)
         ttk.Button(win, text="Skallet / helt snauklipt (nesten ikke har)",
                    command=lambda: (win.destroy(), self.set_hair_donor(BALD), self._refresh_own())).pack(fill=tk.X, padx=8, pady=3)
+
+        def choose_path(p):
+            win.destroy()
+            self.set_hair_donor(str(p))
+            self._refresh_own()
+        # forslag fra frisyrekatalogen (alle face-mappene dine), sortert etter likhet med fotoet
+        cat = hairlib.load_catalog()
+        if cat and isinstance(self.fit, ownhead.OwnFit) and self.photo.img is not None:
+            ttk.Label(win, text="Ligner mest pa fotoet (fra katalogen din):", font=("Arial", 10, "bold")).pack(anchor="w", padx=8, pady=(8, 2))
+            self.root.config(cursor="watch"); self.root.update()
+            try:
+                best = hairlib.best_hair(self.fit, self.photo.img, cat, top=8)
+            except Exception as e:  # noqa: BLE001
+                best = []
+                print("Frisyreforslag feilet:", e)
+            finally:
+                self.root.config(cursor="")
+            for k, (sc, name, path) in enumerate(best):
+                label = f"{'Anbefalt: ' if k == 0 else ''}{name}   ({sc * 100:.0f} % lik)"
+                ttk.Button(win, text=label, command=lambda p=path: choose_path(p)).pack(fill=tk.X, padx=8, pady=2)
+        ttk.Label(win, text="Testede basisfrisyrer:", font=("Arial", 10, "bold")).pack(anchor="w", padx=8, pady=(8, 2))
         for pid, name in ownhead.HAIR_LIBRARY.items():
             if pid in found:
-                def choose(p=found[pid]):
-                    win.destroy()
-                    self.set_hair_donor(str(p))
-                    self._refresh_own()
-                ttk.Button(win, text=f"{name}   ({pid})", command=choose).pack(fill=tk.X, padx=8, pady=3)
+                ttk.Button(win, text=f"{name}   ({pid})", command=lambda p=found[pid]: choose_path(p)).pack(fill=tk.X, padx=8, pady=3)
         if not found:
             ttk.Label(win, text="Flere frisyrer: pakk ut frisyrer.zip i app\\templates.").pack(padx=8, pady=4)
+        ttk.Button(win, text="Bygg / oppdater frisyrekatalog fra face-mappene dine...",
+                   command=lambda: (win.destroy(), self.build_hair_catalog())).pack(fill=tk.X, padx=8, pady=(10, 6))
+
+    def build_hair_catalog(self):
+        roots = [str(templates.OWN_TEMPLATES)] + (self._config().get("template_roots") or list(self.DEFAULT_ROOTS))
+        if not messagebox.askyesno("Frisyrekatalog", "Programmet leser frisyrene i alle face-mappene under:\n\n"
+                                   + "\n".join(roots) + "\n\nDet kan ta noen minutter forste gang. Fortsette?"):
+            return
+        self.root.config(cursor="watch"); self.root.update()
+        try:
+            cat = hairlib.build_catalog(roots, log=print)
+        finally:
+            self.root.config(cursor="")
+        messagebox.showinfo("Frisyrekatalog", f"Fant {len(cat['names'])} frisyrer. Trykk «Frisyre...» igjen for forslag.")
 
     def _refresh_own(self):
         if self.fit is not None and isinstance(self.fit, ownhead.OwnFit) and self.result is not None:

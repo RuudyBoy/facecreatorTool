@@ -68,6 +68,7 @@ class OwnHeadSettings:
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
     outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
     depth_3d: float = 1.0        # dybde fra 3D-ansiktsmodellen (3DDFA_V2); 0 = bare MediaPipe
+    photo_hairline: bool = True  # harfestet fra fotoet males pa huden (lokker i panna tas ikke med)
     width_follow: float | None = 0.9  # hvor mye bredden pa kinn/kjeve folger bildet (None = som formen)
     width_scale: float = 1.0     # >1 = bredere/tykkere kinn og kjeve (oyne og munn star fast)
     length_scale: float = 1.0    # <1 = kortere ansikt (haka opp / panna ned; oyne og munn star fast)
@@ -642,11 +643,18 @@ class OwnFit(dense.Fit):
             pass
         out, cov = self._project_raw(photo, tex_size, template_pts, hairline_px)
         try:
-            return self._skin_gate(out, cov, photo, tex_size)
+            out, cov = self._skin_gate(out, cov, photo, tex_size)
         except Exception:  # noqa: BLE001
             import traceback
             traceback.print_exc()
             return out, cov
+        if getattr(self.s, "photo_hairline", False):
+            try:
+                out, cov = _paint_hairline(self, out, cov, photo, tex_size, template_pts)
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+        return out, cov
 
     def _project_raw(self, photo: Image.Image, tex_size, template_pts=None, hairline_px=None):
         warped, cover = super().project_texture(photo, tex_size, template_pts, hairline_px)
@@ -1154,6 +1162,51 @@ def _skin_gate(self, out, cov, photo, tex_size):
     except Exception:  # noqa: BLE001
         pass
     return out, (cov * np.clip(gate, 0, 1)).astype(np.float32)
+
+
+def _paint_hairline(self, out, cov, photo, tex_size, template_pts=None):
+    """Harfestet som i fotoet: haret i bildet (segmentert med AI) projiseres til UV, og
+    hele harpartiet (ogsa der basisens harfeste sitter hoyere) males med harfargen fra
+    fotoet og harstrukturen fra basisen. Tynne lokker som henger ned i panna fjernes med en
+    morfologisk apning. Hodebunnen far da samme farge som frisyren (ingen mork hodebunn
+    under lyst har)."""
+    import hairseg
+    W, H = tex_size
+    seg = hairseg.segment(photo)
+    hcol = hairseg.hair_color(photo, seg["hair"])
+    if hcol is None:
+        return out, cov
+    hm = Image.fromarray((np.clip(seg["hair"], 0, 1) * 255).astype(np.uint8), "L").convert("RGB")
+    hw, _hc = self._project_raw(hm, tex_size, template_pts, None)
+    m = np.clip(np.asarray(hw, np.float32)[..., 0], 0, 1)
+    # apning: fjerner tynne lokker/stra, beholder det store harpartiet
+    mi = Image.fromarray(((m > 0.5) * 255).astype(np.uint8), "L").resize((512, 512), Image.NEAREST)
+    kk = 13
+    mi = mi.filter(ImageFilter.MinFilter(kk)).filter(ImageFilter.MaxFilter(kk))
+    mi = mi.resize((W, H), Image.BILINEAR).filter(ImageFilter.GaussianBlur(W / 300))
+    m = np.asarray(mi, np.float32) / 255.0
+    # bare over brynene, ikke over oyne/bryn, og ikke helt ut ved orene
+    u = (np.arange(W, dtype=np.float32) + 0.5) / W
+    side = 1 - _smoothstep((np.abs(u - 0.5) - 0.28) / 0.16)
+    m *= _above_brows_mask(self, W, H) * (1 - _feature_mask(self, W, H, r_scale=1.8)) * side[None, :]
+    self.hairline_mask = m
+    if m.max() < 0.05:
+        return out, cov
+    o = np.clip(np.asarray(out, np.float32), 0, 1)
+    # harstrukturen hentes fra basisens egen hodebunn (fotoet er utstrakt der)
+    src = o
+    if getattr(self, "template_img", None) is not None:
+        src = np.asarray(self.template_img.convert("RGB").resize((W, H), Image.BILINEAR), np.float32) / 255.0
+    lum = src @ np.array([0.299, 0.587, 0.114], np.float32)
+    sm = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((512, 512), Image.BILINEAR), np.float32)
+    up = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((W, H), Image.BILINEAR), np.float32)
+    hp = lum - up(_gblur_np(sm(lum), 3.0))
+    hp = hp / max(float(np.std(hp[m > 0.5])) if (m > 0.5).any() else 1.0, 1e-3)
+    base = np.array(hcol, np.float32) / 255.0
+    hair = np.clip(base[None, None, :] * np.clip(1 + 0.18 * hp, 0.6, 1.4)[..., None], 0, 1)
+    k = (0.9 * m)[..., None]
+    o = o * (1 - k) + hair * k
+    return o.astype(np.asarray(out).dtype), np.maximum(cov, m).astype(np.float32)
 
 
 def _mirror_far_side(self, out, W, H):
