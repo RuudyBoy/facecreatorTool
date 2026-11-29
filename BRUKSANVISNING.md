@@ -115,6 +115,11 @@ Uten GUI (raskt å teste flere basiser):
 
     .venv\Scripts\python.exe eget_hode.py --forfra foto.jpg --profil side.jpg --basis "D:\...\face\real\108402" --id 123456 --ut out
 
+Nytt i v0.8.1:
+- Teksturen lages i 2048x2048 (dobbel oppløsning), også når basisen er 1024.
+- **Automatisk kontroll:** Når teksturen er laget, ser programmet på det ferdige 3D-hodet med MediaPipe og måler hvor langt øyne, bryn, nese og munn i teksturen ligger fra formen. Deretter flytter det teksturen så de treffer. Resultatet vises i mm i 3D-vinduet og i `preview/kontroll.txt` (under 1,5 mm = OK).
+- Windows 3D Viewer (face.obj) viser ikke gjennomsiktighet. Håret som er malt på hodebunnen i basisen (alfakanalen) kan derfor se hvitt eller flekkete ut der, selv om hårmodellen dekker det i spillet.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

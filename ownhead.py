@@ -529,3 +529,108 @@ def preview_render(fit: OwnFit, texture: Image.Image, size=440, photos=None) -> 
         d.text((i * cw + 8, 6), txt, fill="white")
     d.text((8, size - 16), "Eget hode - formen kommer fra bildene dine", fill="white")
     return out
+
+
+# ---------------------------------------------------------------------------
+# Automatisk kontroll: stemmer teksturen med hodet?
+CHECK_GROUPS = {
+    "oyne": [33, 133, 159, 145, 362, 263, 386, 374, 160, 144, 385, 380],
+    "oyenbryn": [70, 63, 105, 66, 107, 336, 296, 334, 293, 300],
+    "nese": [1, 4, 5, 195, 197, 98, 327, 64, 294, 2],
+    "munn": [61, 291, 0, 17, 13, 14, 37, 267, 84, 314],
+}
+
+
+def _render_front_textured(fit: "OwnFit", texture: Image.Image, size=900):
+    """Det nye hodet rett forfra med ferdig tekstur (lys gra i oyehullene, som dense)."""
+    T = np.asarray(texture.convert("RGB"), np.float32) / 255.0
+    th, tw = T.shape[:2]
+    P0, UV, F, ids = shape.skin_geometry(fit.fm)
+    P = P0 + fit.field(P0)
+    main = fit.fm.positions(fit.fm.meshes[shape.face_mesh(fit.fm)])
+    main = main + fit.field(main)
+    c = main.mean(0)
+    sc = size * 0.8 / (main[:, 1].max() - main[:, 1].min())
+
+    def proj(p):
+        return np.stack([(p[:, 0] - c[0]) * sc + size / 2, size / 2 - (p[:, 1] - c[1]) * sc], 1)
+    att, _, cov = render3d.rasterize(proj(P), P[:, 2], F, UV.astype(np.float32), (size, size))
+    col = render3d.sample(T, att[..., 0] * (tw - 1), att[..., 1] * (th - 1))
+    img = np.where(cov[..., None], col, 0.75)
+    return Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)), proj, sc
+
+
+def check_texture(fit: "OwnFit", texture: Image.Image):
+    """Kjorer MediaPipe pa det ferdige 3D-hodet og maler hvor langt oyne, nese, munn
+    osv. i teksturen ligger fra der de er i formen. Returnerer
+    ({gruppe: mm}, avvik per punkt i modellkoordinater {mp-indeks: (dx, dy)}) eller (None, None)."""
+    import autopoints
+    img, proj, sc = _render_front_textured(fit, texture)
+    det = autopoints._mesh(img)
+    if det is None:
+        return None, None
+    lm1 = fit.L + fit.field(fit.L)            # punktene pa det nye hodet
+    exp_px = proj(lm1)
+    delta = {}
+    for k, i in enumerate(fit.valid):
+        if i in dense.UNSTABLE or i >= len(det):
+            continue
+        d = det[i, :2] - exp_px[k]
+        delta[int(i)] = (d[0] / sc, -d[1] / sc)  # meter, modellens x/y
+    res = {}
+    for g, idx in CHECK_GROUPS.items():
+        v = [np.hypot(*delta[i]) for i in idx if i in delta]
+        if v:
+            res[g] = float(np.median(v) * 1000)
+    return res, delta
+
+
+def auto_correct(fit: "OwnFit", photo: Image.Image, tex_size, make_face, hairline_px=None,
+                 rounds=2, log=print):
+    """Lager teksturen, sjekker den med MediaPipe pa 3D-hodet, og flytter
+    fotoprojeksjonen til oyne/nese/munn treffer formen. make_face(projected) -> tekstur.
+    Returnerer (tekstur, projected, rapport)."""
+    sc, R, _t = fit.photo_to_model
+    projected = fit.project_texture(photo, tex_size, hairline_px=hairline_px)
+    face = make_face(projected)
+    rep, delta = check_texture(fit, face)
+    first = rep
+    for r in range(rounds):
+        if not delta:
+            break
+        log("  Kontroll %d: " % (r + 1) + ", ".join(f"{g} {v:.1f} mm" for g, v in rep.items()))
+        if max(rep.values()) < 0.6:
+            break
+        Q_prev = fit.Q.copy()
+        step = np.zeros_like(fit.Q)
+        for k, i in enumerate(fit.valid):
+            if int(i) in delta:
+                dx, dy = delta[int(i)]
+                step[k, :2] = (R.T @ np.array([dx, dy])) / sc * [1, -1]
+        better = False
+        for gain in (0.8, 0.4):          # prov halvt steg hvis helt steg ikke hjalp
+            fit.Q = Q_prev + gain * step
+            new_proj = fit.project_texture(photo, tex_size, hairline_px=hairline_px)
+            new_face = make_face(new_proj)
+            new_rep, new_delta = check_texture(fit, new_face)
+            if new_rep is not None and np.mean(list(new_rep.values())) < np.mean(list(rep.values())) - 0.05:
+                face, projected, rep, delta = new_face, new_proj, new_rep, new_delta
+                better = True
+                break
+        if not better:
+            fit.Q = Q_prev       # ble ikke bedre: behold forrige
+            break
+    report = {"for": first, "etter": rep}
+    return face, projected, report
+
+
+def report_text(report) -> str:
+    if not report or not report.get("etter"):
+        return "Kontroll: fant ikke ansiktet pa 3D-hodet (kunne ikke sjekke)."
+    lines = []
+    for g, v in report["etter"].items():
+        before = (report.get("for") or {}).get(g)
+        mark = "OK" if v < 1.5 else ("litt av" if v < 3 else "SJEKK")
+        b = f" (for: {before:.1f})" if before is not None and abs(before - v) > 0.05 else ""
+        lines.append(f"{g}: {v:.1f} mm{b}  {mark}")
+    return "Kontroll av tekstur mot hodeform (MediaPipe pa ferdig 3D-hode):\n" + "\n".join(lines)

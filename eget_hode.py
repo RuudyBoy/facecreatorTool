@@ -34,6 +34,15 @@ def find_texture(basis: Path) -> Path:
     raise SystemExit(f"Fant ikke face_bsm_alp i {d}")
 
 
+def upscale_template(tmpl: Image.Image, size=2048) -> Image.Image:
+    """Malen skaleres opp til 2048, sa fotoet far plass til mer detalj (spillet tar 2048)."""
+    if tmpl.width >= size:
+        return tmpl
+    rgb = tmpl.convert("RGB").resize((size, size), Image.LANCZOS)
+    a = tmpl.getchannel("A").resize((size, size), Image.LANCZOS)
+    return Image.merge("RGBA", (*rgb.split(), a))
+
+
 def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     s = settings or ownhead.OwnHeadSettings()
     front = open_photo(front_path)
@@ -54,12 +63,15 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     fit = ownhead.prepare(str(tex_path), tmpl, mesh, s, side, side_pts)
     if fit is None:
         raise SystemExit("Basismappa mangler #Win/face.fpk, eller ansiktet ble ikke funnet pa modellen.")
-    log("Lager tekstur fra begge bildene ...")
-    projected = fit.project_texture(front, tmpl.size, hairline_px=pts22[0])
+    tmpl = upscale_template(tmpl)
     tpts = shape.load_template_pts()
     tpts = [[x * tmpl.width / 1024.0, y * tmpl.height / 1024.0] for x, y in tpts]
-    face, mask = fc.build_face(front, tmpl, pts22, tpts, fc.Settings(color_mode="template_to_photo"),
-                               projected=projected)
+    settings_tex = fc.Settings(color_mode="template_to_photo")
+    log("Lager tekstur (%dx%d) fra begge bildene og kontrollerer den mot 3D-hodet ..." % tmpl.size)
+    face, _proj, report = ownhead.auto_correct(
+        fit, front, tmpl.size, lambda pr: fc.build_face(front, tmpl, pts22, tpts, settings_tex, projected=pr)[0],
+        hairline_px=pts22[0], log=log)
+    log(ownhead.report_text(report))
     log("Eksporterer spillermappe ...")
     files = fc.export_player(face, str(tex_path), out, player_id, front_pts=pts22, side_pts=side_pts,
                              template_pts=tpts, field=fit.field, hide_beard=True)
@@ -67,6 +79,7 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     prev.mkdir(parents=True, exist_ok=True)
     ownhead.preview_render(fit, face, 520).save(prev / "eget_hode.png")
     files["forhandsvisning"] = str(prev / "eget_hode.png")
+    (prev / "kontroll.txt").write_text(ownhead.report_text(report), encoding="utf-8")
     return files, fit, face
 
 

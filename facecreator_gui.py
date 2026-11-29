@@ -623,12 +623,34 @@ class App:
                 messagebox.showwarning("Eget hode / presis modus feilet",
                                        f"Eget hode / presis modus virket ikke med denne malen:\n{e}\n\n"
                                        "Bruker vanlig metode i stedet.")
-            self.result, self.result_mask = fc.build_face(self.photo.img, self.template_img,
-                                           self.photo.pts, self.tmpl.pts, self.settings(), projected=projected)
+            if isinstance(self.fit, ownhead.OwnFit) and projected is not None:
+                # Eget hode: 2048-tekstur + automatisk kontroll mot 3D-hodet
+                import eget_hode
+                tmpl = eget_hode.upscale_template(self.template_img)
+                f = tmpl.width / self.template_img.width
+                tpts = [[x * f, y * f] for x, y in self.tmpl.pts]
+                st = self.settings()
+                self.root.config(cursor="watch"); self.root.update()
+                try:
+                    _face, projected, rep = ownhead.auto_correct(
+                        self.fit, self.photo.img, tmpl.size,
+                        lambda pr: fc.build_face(self.photo.img, tmpl, self.photo.pts, tpts, st, projected=pr)[0],
+                        hairline_px=self.photo.pts[0] if self.photo.pts else None, log=print)
+                finally:
+                    self.root.config(cursor="")
+                self.check_report = ownhead.report_text(rep)
+                self.hint.set(self.check_report.replace("\n", "   "))
+                self.result, self.result_mask = fc.build_face(self.photo.img, tmpl, self.photo.pts, tpts, st,
+                                                              projected=projected)
+                self._result_tpts = tpts
+            else:
+                self._result_tpts = None
+                self.result, self.result_mask = fc.build_face(self.photo.img, self.template_img,
+                                               self.photo.pts, self.tmpl.pts, self.settings(), projected=projected)
         except Exception as e:  # noqa: BLE001
             messagebox.showerror("Feil", str(e))
             return False
-        self.tmpl.show_pts = True
+        self.tmpl.show_pts = not getattr(self, "_result_tpts", None)   # 2048-resultat: malpunktene passer ikke
         self.tmpl.set_image(self.result)
         return True
 
@@ -690,6 +712,8 @@ class App:
         if isinstance(self.fit, ownhead.OwnFit) and self.fit.profile is None:
             txt += "\nProfilbildet ble ikke brukt (mangler eller profilpunkter ikke satt) - dybden er bare fra fotoet forfra."
         ttk.Label(win, text=txt).pack(pady=4)
+        if getattr(self, "check_report", None):
+            ttk.Label(win, text=self.check_report, justify="left").pack(pady=4)
 
     def point_warnings(self) -> list[str]:
         w = []
@@ -767,7 +791,8 @@ class App:
                 self.result, self.template_path, out, player_id or self.pid.get(),
                 front_pts=self.photo.pts if self.make_shape.get() else None,
                 side_pts=self.side.pts if self.side.done else None,
-                shape_settings=self.shape_settings(), template_pts=self.tmpl.pts,
+                shape_settings=self.shape_settings(),
+                template_pts=getattr(self, "_result_tpts", None) or self.tmpl.pts,
                 hair_color=self.hair_color if self.hair_on.get() else None,
                 photo_mask=(np.asarray(self.result_mask, dtype=np.float32) / 255.0)
                 if getattr(self, "result_mask", None) is not None else None,
