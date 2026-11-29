@@ -227,15 +227,10 @@ class App:
 
         top = ttk.Frame(root)
         top.pack(fill=tk.X, padx=6, pady=4)
+        # Bare det som er testet i spillet og virker, vises (Christian 2026-11-29).
         for txt, cmd in [("1. Foto forfra", self.load_photo),
                          ("2. Foto fra siden", self.load_side),
-                         ("3. Template (face_bsm_alp)", self.load_template),
-                         ("Finn beste mal...", self.find_best_template),
-                         ("Lagre som egen mal", self.save_own_template),
-                         ("Lagre prosjekt", self.save_project),
-                         ("Apne prosjekt", self.open_project),
-                         ("Lagre template-punkter", self.save_tpts),
-                         ("Last template-punkter", self.load_tpts)]:
+                         ("3. Velg basis (58764 anbefalt)...", self.pick_recommended_base)]:
             ttk.Button(top, text=txt, command=cmd).pack(side=tk.LEFT, padx=2)
 
         self.hint = tk.StringVar()
@@ -250,8 +245,7 @@ class App:
         self.tmpl = Panel(self, mid, "Template / resultat", "#3af", fc.LANDMARKS)
 
         # innstillinger - tekstur
-        opts = ttk.LabelFrame(root, text="Tekstur")
-        opts.pack(fill=tk.X, padx=6, pady=2)
+        opts = ttk.LabelFrame(root, text="Tekstur")   # skjult: Eget hode styrer farge/tekstur selv
         self.vars = {}
         sliders = [("blend", "Blanding", 0, 1, 1.0), ("feather", "Myk kant", 0, 80, 35),
                    ("shrink", "Krymp maske", 0, 40, 6), ("color_amount", "Fargematch", 0, 1, 0.85),
@@ -272,8 +266,7 @@ class App:
             ttk.Radiobutton(cm, text=txt, value=val, variable=self.color_mode).pack(side=tk.LEFT, padx=4)
 
         # innstillinger - hodeform
-        so = ttk.LabelFrame(root, text="Hodeform")
-        so.pack(fill=tk.X, padx=6, pady=2)
+        so = ttk.LabelFrame(root, text="Hodeform")    # skjult: gammel metode, erstattet av Eget hode
         d = shape.ShapeSettings()
         self.shape_strength = tk.DoubleVar(value=d.strength)
         self.shape_radius = tk.DoubleVar(value=d.radius)
@@ -296,7 +289,7 @@ class App:
         self.sculpt_vars = {k: tk.DoubleVar(value=0.0) for k in shape.SCULPT}
 
         # NY: eget hode fra bildene (malen gir bare nettet)
-        oh = ttk.LabelFrame(root, text="Eget hode (ny) - formen lages helt fra bildene, malen gir bare nettet")
+        oh = ttk.LabelFrame(root, text="Hode")
         oh.pack(fill=tk.X, padx=6, pady=2)
         od = ownhead.OwnHeadSettings()
         self.own_head = tk.BooleanVar(value=True)
@@ -304,22 +297,12 @@ class App:
         self.own_detail = tk.DoubleVar(value=od.detail)
         self.own_side_tex = tk.BooleanVar(value=od.side_texture)
         self.own_form = tk.DoubleVar(value=0.4)
-        ttk.Checkbutton(oh, text="Bruk Eget hode (trenger foto forfra + profil)", variable=self.own_head).pack(side=tk.LEFT, padx=4)
-        ttk.Label(oh, text="Form fra bildene (0 = basisens hode)").pack(side=tk.LEFT)
-        ttk.Scale(oh, from_=0.0, to=1.0, variable=self.own_form, length=110).pack(side=tk.LEFT, padx=4)
-        ttk.Label(oh, text="Dybde (nese/hake frem)").pack(side=tk.LEFT)
-        ttk.Scale(oh, from_=0.8, to=1.25, variable=self.own_depth, length=110).pack(side=tk.LEFT, padx=4)
-        ttk.Label(oh, text="Basisdetaljer").pack(side=tk.LEFT)
-        ttk.Scale(oh, from_=0.0, to=1.0, variable=self.own_detail, length=110).pack(side=tk.LEFT, padx=4)
-        ttk.Checkbutton(oh, text="Kinn/orer fra profilbildet", variable=self.own_side_tex).pack(side=tk.LEFT, padx=4)
+        ttk.Label(oh, text="Form fra bildene").pack(side=tk.LEFT, padx=4)
+        ttk.Scale(oh, from_=0.0, to=0.6, variable=self.own_form, length=160).pack(side=tk.LEFT, padx=4)
+        ttk.Label(oh, text="(0 = basisens hode, 0,4 = anbefalt; hoyere kan gi feil munn i spillet)").pack(side=tk.LEFT)
         ttk.Button(oh, text="Vis 3D (forfra/skratt/side)", command=self.show_own_head).pack(side=tk.LEFT, padx=6)
-        ttk.Button(oh, text="Anbefalt basis...", command=self.pick_recommended_base).pack(side=tk.LEFT, padx=4)
         self.hair_donor = ""
         self.hair_donor_lbl = tk.StringVar(value="Frisyre: fra basis")
-        ttk.Button(oh, text="Basisfrisyrer...", command=self.pick_library_hair).pack(side=tk.LEFT, padx=4)
-        ttk.Button(oh, text="Frisyre fra annen spiller...", command=self.pick_hair_donor).pack(side=tk.LEFT, padx=2)
-        ttk.Button(oh, text="Basisens frisyre", command=lambda: self.set_hair_donor("")).pack(side=tk.LEFT, padx=2)
-        ttk.Label(oh, textvariable=self.hair_donor_lbl).pack(side=tk.LEFT, padx=4)
 
         # har
         hf = ttk.LabelFrame(root, text="Har")
@@ -331,7 +314,7 @@ class App:
         ttk.Button(hf, text="Velg farge...", command=self.pick_hair).pack(side=tk.LEFT, padx=4)
         self.hair_swatch = tk.Label(hf, text="      ", bg="#808080", relief="sunken")
         self.hair_swatch.pack(side=tk.LEFT, padx=4)
-        ttk.Label(hf, text="(farger haret fra templaten: harteksturen og harfestet pa ansiktet)").pack(side=tk.LEFT)
+        ttk.Label(hf, text="(farger frisyren til basisen)").pack(side=tk.LEFT)
 
         bottom = ttk.Frame(root)
         bottom.pack(fill=tk.X, padx=6, pady=6)
@@ -339,7 +322,6 @@ class App:
         self.pid = tk.StringVar(value="000000")
         ttk.Entry(bottom, textvariable=self.pid, width=10).pack(side=tk.LEFT, padx=4)
         ttk.Button(bottom, text="4. Forhandsvis tekstur", command=self.preview).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bottom, text="Vis template igjen", command=self.show_template).pack(side=tk.LEFT, padx=4)
         ttk.Button(bottom, text="Nullstill punkter", command=self.reset_pts).pack(side=tk.LEFT, padx=4)
         ttk.Button(bottom, text="5. Eksporter spillermappe", command=self.export).pack(side=tk.LEFT, padx=4)
         self.update_hint()
@@ -427,6 +409,8 @@ class App:
             eb = shape.eye_balance(fm, pts)
         except Exception:  # noqa: BLE001
             return
+        if pdir.name in ownhead.RECOMMENDED_BASES:
+            return  # testet i spillet - oyeeplene fylles av spillet
         if eb > templates.EYE_LIMIT:
             messagebox.showwarning("Ujevne oyne i malen",
                                    "3D-modellen i denne malen har ulikt oye pa hver side (ett oye er malt pa "
@@ -576,7 +560,8 @@ class App:
         if self.photo.img is None or len(self.photo.pts) < 7:
             messagebox.showerror("Mangler", "Sett punktene forfra forst (f.eks. med Auto-punkter).")
             return
-        c = fc.sample_hair_color(self.photo.img, self.photo.pts, self.template_img, self.tmpl.pts)
+        c = (fc.sample_hair_color_own(self.photo.img, self.photo.pts) if self.own_head.get()
+             else fc.sample_hair_color(self.photo.img, self.photo.pts, self.template_img, self.tmpl.pts))
         if c:
             self.set_hair_color(c)
 

@@ -158,6 +158,12 @@ Nytt i v0.9.3 (testet i spillet som «B»):
 - **«Form fra bildene» er 0,4 som standard.** Hodet beholder det meste av basisens form, slik at munn, tenner, øyne og bein i spillet passer sammen. Ansiktet ditt kommer fra teksturen. Med 0 brukes basisens hode helt uendret, og over ca. 0,6 kan munnen begynne å glippe i spillet.
 - **Nesa får full form** fra profilbildet (med myk overgang), så den ikke blir for stor fra siden.
 
+Nytt i v0.9.4 – ryddet program (bare det som er testet i spillet):
+- Igjen i vinduet: 1. Foto forfra, 2. Foto fra siden, 3. Velg basis (58764 anbefalt), «Form fra bildene» (0–0,6, standard 0,4), «Vis 3D», hårfarge (Hent fra fotoet / Velg farge), Spiller-ID, 4. Forhåndsvis, 5. Eksporter.
+- Skjult: den gamle hodeform-metoden, teksturglidere, Sculpt, Finn beste mal, Lagre som egen mal, prosjekt- og punktfiler, frisyre fra andre spillere og basisfrisyrer. Koden ligger der fortsatt, men vises ikke.
+- «Hent fra fotoet» for hårfarge bruker nå bare fotoet (ga brunt før) og velger en litt lysere, varmere tone, fordi håret blir mørkere i spillet.
+- Ingen advarsel om «ujevne øyne» for 58764 (den var feil – øynene er fine i spillet).
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

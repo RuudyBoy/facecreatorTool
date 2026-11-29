@@ -549,6 +549,36 @@ def _patch_mean(img: Image.Image, cx, cy, r) -> np.ndarray | None:
     return np.median(np.asarray(img.convert("RGB").crop(box)).reshape(-1, 3).astype(np.float32), axis=0)
 
 
+def sample_hair_color_own(photo: Image.Image, front_pts) -> tuple[int, int, int] | None:
+    """Harfarge fra fotoet uten justering mot malen (Eget hode: huden kommer fra fotoet).
+    Ser pa et belte over harfestet og bruker bare piksler med farge (ikke hvit vegg/skygge)."""
+    if not front_pts or len(front_pts) < 9:
+        return None
+    p = np.array(front_pts, float)
+    eye_w = np.linalg.norm(p[6] - p[3])
+    x0, y0 = p[0]
+    box = (int(x0 - 0.9 * eye_w), int(y0 - 0.9 * eye_w), int(x0 + 0.9 * eye_w), int(y0 - 0.25 * eye_w))
+    box = (max(box[0], 0), max(box[1], 0), min(box[2], photo.width), min(box[3], photo.height))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return None
+    a = np.asarray(photo.convert("RGB").crop(box)).reshape(-1, 3).astype(np.float32)
+    mx, mn = a.max(1), a.min(1)
+    sat = (mx - mn) / np.maximum(mx, 1)
+    ok = (sat > 0.18) & (mx > 40)
+    if ok.sum() < 50:
+        return None
+    a = a[ok]
+    lum = a @ np.array([0.299, 0.587, 0.114], np.float32)
+    c = np.median(a[lum >= np.median(lum)], axis=0)   # lyse halvdel (ikke skyggene mellom harene)
+    # spillets harskygge gjor haret morkere enn i fotoet: litt lysere farge gir riktig inntrykk
+    import colorsys
+    h, sv, v = colorsys.rgb_to_hsv(*(c / 255.0))
+    sv = min(sv * 2.0, 0.6)
+    v = min(v * 1.2, 0.96)
+    c = np.array(colorsys.hsv_to_rgb(h, sv, v)) * 255.0
+    return tuple(int(v) for v in np.clip(c, 0, 255))
+
+
 def sample_hair_color(photo: Image.Image, front_pts, template: Image.Image | None = None,
                       template_pts=None) -> tuple[int, int, int] | None:
     """Henter harfargen fra fotoet (felt over harfestet). Hvis templaten er gitt,
