@@ -230,7 +230,7 @@ class App:
         # Bare det som er testet i spillet og virker, vises (Christian 2026-11-29).
         for txt, cmd in [("1. Foto forfra", self.load_photo),
                          ("2. Foto fra siden (valgfritt)", self.load_side),
-                         ("3. Velg basis (58764 anbefalt)...", self.pick_recommended_base)]:
+                         ("3. Velg basis (beste velges ut fra bildet)...", self.pick_recommended_base)]:
             ttk.Button(top, text=txt, command=cmd).pack(side=tk.LEFT, padx=2)
 
         self.hint = tk.StringVar()
@@ -302,7 +302,6 @@ class App:
         ttk.Label(oh, text="(0 = basisens hode, 0,4 = anbefalt; hoyere kan gi feil munn i spillet)").pack(side=tk.LEFT)
         ttk.Button(oh, text="Vis 3D (forfra/skratt/side)", command=self.show_own_head).pack(side=tk.LEFT, padx=6)
         self.hair_donor = ""
-        self.hair_donor_lbl = tk.StringVar(value="Frisyre: fra basis")
 
         # har
         hf = ttk.LabelFrame(root, text="Har")
@@ -314,7 +313,9 @@ class App:
         ttk.Button(hf, text="Velg farge...", command=self.pick_hair).pack(side=tk.LEFT, padx=4)
         self.hair_swatch = tk.Label(hf, text="      ", bg="#808080", relief="sunken")
         self.hair_swatch.pack(side=tk.LEFT, padx=4)
-        ttk.Label(hf, text="(farger frisyren til basisen)").pack(side=tk.LEFT)
+        ttk.Button(hf, text="Frisyre...", command=self.pick_library_hair).pack(side=tk.LEFT, padx=8)
+        self.hair_donor_lbl = tk.StringVar(value="Frisyre: fra basis")
+        ttk.Label(hf, textvariable=self.hair_donor_lbl).pack(side=tk.LEFT)
 
         bottom = ttk.Frame(root)
         bottom.pack(fill=tk.X, padx=6, pady=6)
@@ -708,19 +709,33 @@ class App:
                                 "Legg mappene (f.eks. fra basismaler.zip) i app\\templates, "
                                 "eller velg en mappe under 'Finn beste mal...'.")
             return
+        order = [p for p in ownhead.RECOMMENDED_BASES if p in found]
+        best = None
+        if self.photo.img is not None:
+            try:
+                if self.photo_dense is None:
+                    import autopoints
+                    self.photo_dense = autopoints.dense_front(self.photo.img)
+                ranked = ownhead.rank_bases(self.photo_dense, set(found))
+                order = [p for p, _ in ranked] + [p for p in order if p not in dict(ranked)]
+                best = order[0] if order else None
+            except Exception:  # noqa: BLE001
+                pass
         win = tk.Toplevel(self.root)
-        win.title("Velg basis (gir bare nettet - formen kommer fra bildene)")
-        for pid in ownhead.RECOMMENDED_BASES:
+        win.title("Velg basis (den som passer best ut fra bildet forfra star forst)")
+        for pid in order:
             if pid in found:
                 def choose(p=found[pid]):
                     tex = templates._tex_path(p)
                     win.destroy()
                     self.load_template(str(tex))
-                ttk.Button(win, text=f"{pid}   ({found[pid]})", command=choose).pack(fill=tk.X, padx=8, pady=3)
+                name = ownhead.BASE_NAMES.get(pid, "")
+                star = "  <- passer best til bildet" if pid == best else ""
+                ttk.Button(win, text=f"{pid}  {name}{star}", command=choose).pack(fill=tk.X, padx=8, pady=3)
 
     def pick_library_hair(self):
         """Velg en av de testede basisfrisyrene (tilpasses hodeformen automatisk)."""
-        roots = (self._config().get("template_roots") or list(self.DEFAULT_ROOTS)) + [str(templates.OWN_TEMPLATES)]
+        roots = [str(templates.OWN_TEMPLATES)] + (self._config().get("template_roots") or list(self.DEFAULT_ROOTS))
         self.root.config(cursor="watch"); self.root.update()
         try:
             found = ownhead.find_hair_library(roots)

@@ -167,6 +167,12 @@ Nytt i v0.9.4 – ryddet program (bare det som er testet i spillet):
 Nytt i v0.9.5:
 - **Bare foto forfra:** Profilbildet er valgfritt. Uten det beholder hodet basisens vanlige profil (nese, hake og dybde fra 58764), og ansiktet ditt kommer fra bildet forfra. Med profilbilde får nesa formen fra profilen.
 
+Nytt i v0.9.6:
+- **Tre nøytrale basiser** (58764 gjennomsnitt, 170416 langt ansikt, 107985 smalt). «3. Velg basis» setter den som passer best til bildet forfra øverst. Pakk ut basismaler_v3.zip i app\templates.
+- **Form per område:** Kjeve, kinn, panne og ansiktslengde følger bildet 80 %. Rundt øyne og munn er det 40 %, fordi spillets øyeepler og tenner står fast der. Glideren styrer begge (0,4 gir 40/80).
+- **Roligere hud:** Smilerynker, poser og harde skygger fra bildet dempes. Øyne, bryn og lepper er skarpe. Normalkartet fra bildet er svakere.
+- **Frisyre…** er tilbake med fem testede frisyrer (pakk ut frisyrer.zip i app\templates).
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

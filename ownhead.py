@@ -66,6 +66,7 @@ class OwnHeadSettings:
     max_mm: float = 30.0         # bare en sikkerhetsgrense mot helt feile punkter
     shape_amount: float = 0.4    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
+    outer_amount: float | None = None  # kjeve/kinn/panne; None = 2 x shape_amount (maks 1)
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +382,7 @@ class OwnFit(dense.Fit):
         disp = shape.clamp_disp(disp, s.max_mm / 1000.0)
         # hvor mye form som hentes fra bildene; nesa far alltid full form (den er
         # det man kjenner igjen fra siden, og ligger trygt unna tenner/oyeepler)
-        amt = np.full(len(disp), float(np.clip(s.shape_amount, 0.0, 1.0)))
+        amt = self._region_amount(L, s)
         # uten profilbilde: nesa folger samme styrke (basisens vanlige profil beholdes)
         if s.shape_amount > 0 and self.profile is not None:
             nose = np.array([i in set(NOSE_MP) for i in self.valid])
@@ -390,7 +391,7 @@ class OwnFit(dense.Fit):
                 f = np.exp(-(d / 0.008) ** 2)            # myk overgang til kinn/overleppe
                 lips = np.array([i in set(INNER_LIP_MP) | set(OUTER_LIP_MP) for i in self.valid])
                 f[lips] = 0.0
-                amt = amt + (max(amt[0], s.nose_amount) - amt) * f
+                amt = amt + np.clip(s.nose_amount - amt, 0, None) * f
         disp = disp * amt[:, None]
         Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
@@ -453,6 +454,27 @@ class OwnFit(dense.Fit):
         self.profile_corr = (y, corr)
         dz = np.interp(T[:, 1], y, corr, left=corr[0], right=corr[-1])
         return dz * np.exp(-(T[:, 0] / 0.02) ** 2)
+
+    def _region_amount(self, L, s):
+        """Formstyrke per punkt: lav (shape_amount) rundt oyne og munn, der spillets
+        oyeepler og tenner sitter fast; hoy (outer_amount) for kjeve, kinn, panne og
+        ansiktslengde, som ikke henger sammen med noe i spillet. Myk overgang."""
+        lo = float(np.clip(s.shape_amount, 0.0, 1.0))
+        hi = float(np.clip(s.outer_amount if s.outer_amount is not None else min(1.0, 2 * lo), lo, 1.0))
+        if lo <= 0:
+            return np.zeros(len(L))
+        pos = {i: k for k, i in enumerate(self.valid)}
+        far = np.ones(len(L))
+        for grp, r0, r1, xs in ((LEFT_EYE_MP, 0.013, 0.028, 1.0), (RIGHT_EYE_MP, 0.013, 0.028, 1.0),
+                                (INNER_LIP_MP + OUTER_LIP_MP, 0.016, 0.034, 0.75)):
+            ks = [pos[i] for i in grp if i in pos]
+            if len(ks) < 4:
+                continue
+            c = L[ks].mean(0)
+            d = np.sqrt(((L[:, 0] - c[0]) * xs) ** 2 + (L[:, 1] - c[1]) ** 2)
+            far = np.minimum(far, _smoothstep((d - r0) / (r1 - r0)))
+        self.region_far = far
+        return lo + (hi - lo) * far
 
     def _anchor_game_parts(self, disp):
         """Holder oyne og munnlinje der spillets oyeepler og tenner sitter."""
@@ -1034,7 +1056,41 @@ def _skin_gate(self, out, cov, photo, tex_size):
     g = g.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(2)).resize((W, H), Image.BILINEAR)
     gate = np.minimum(gate, np.asarray(g, np.float32) / 255.0 + inner)
     self.last_gate = gate
+    try:
+        out = _calm_skin(self, out, W, H)
+    except Exception:  # noqa: BLE001
+        pass
     return out, (cov * np.clip(gate, 0, 1)).astype(np.float32)
+
+
+BROW_MP = [70, 63, 105, 66, 107, 46, 53, 52, 65, 55, 336, 296, 334, 293, 300, 276, 283, 282, 295, 285]
+
+
+def _calm_skin(self, out, W, H, amount=0.45):
+    """Roligere hud: demper middels store skygger/rynker (smilerynker, poser, lysflekker)
+    fra fotoet, men lar oyne, bryn og lepper vaere skarpe. Gjor at folk ikke ser eldre ut."""
+    from PIL import ImageDraw
+    pos = {int(i): k for k, i in enumerate(self.valid)}
+    feat = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(feat)
+    r = W / 70
+    for grp in (LEFT_EYE_MP, RIGHT_EYE_MP, BROW_MP, OUTER_LIP_MP, INNER_LIP_MP):
+        for i in grp:
+            if i in pos and not np.isnan(self.L_uv[pos[i], 0]):
+                x, y = self.L_uv[pos[i]] * [W - 1, H - 1]
+                d.ellipse([x - r, y - r, x + r, y + r], fill=255)
+    feat = np.asarray(feat.filter(ImageFilter.GaussianBlur(W / 120)), np.float32) / 255.0
+    a = np.clip(out, 0, 1).astype(np.float32)
+
+    def blur(img, sig):
+        ch = [np.asarray(Image.fromarray((img[..., k] * 255 + 0.5).astype(np.uint8), "L")
+                         .filter(ImageFilter.GaussianBlur(sig)), np.float32) / 255.0
+              for k in range(3)]
+        return np.stack(ch, -1)
+    s = W / 2048.0
+    band = blur(a, 1.5 * s) - blur(a, 24 * s)
+    k = amount * (1 - feat)[..., None]
+    return np.clip(a - k * band, 0, 1).astype(out.dtype)
 
 
 OwnFit._skin_gate = _skin_gate
@@ -1320,7 +1376,34 @@ def hide_beard_parts(hair: Fmdl, face_ref: Fmdl) -> int:
 
 # ---------------------------------------------------------------------------
 # Anbefalte basismaler (testet: rene hudmesher, ingen sommer/striper ved orene)
-RECOMMENDED_BASES = ["58764", "108402", "170416", "107985", "170374"]
+RECOMMENDED_BASES = ["58764", "170416", "107985"]
+# ansiktsproporsjoner forfra (delt pa oyeavstand): kinnbredde, kjevebredde, ansiktshoyde,
+# nese-hake, nesebredde, hakebredde - malt pa basismodellene
+BASE_SHAPES = {
+    "58764": [1.498, 1.245, 1.732, 0.725, 0.457, 0.740],    # gjennomsnitt
+    "170416": [1.588, 1.213, 1.853, 0.757, 0.434, 0.706],   # langt, smal nese
+    "107985": [1.449, 1.163, 1.748, 0.735, 0.483, 0.680],   # smalt
+}
+BASE_NAMES = {"58764": "gjennomsnitt", "170416": "langt", "107985": "smalt"}
+
+
+def face_proportions(lm) -> np.ndarray:
+    P = np.asarray(lm, float)[:, :2] * [1, -1]
+    eye = np.linalg.norm(P[33] - P[263])
+    d = lambda a, b: np.linalg.norm(P[a] - P[b]) / eye  # noqa: E731
+    return np.array([d(234, 454), d(172, 397), d(10, 152), d(2, 152), d(129, 358), d(149, 378)])
+
+
+def rank_bases(photo_lm, available=None) -> list[tuple[str, float]]:
+    """Basisene sortert etter hvor godt proporsjonene passer bildet forfra (best forst)."""
+    m = face_proportions(photo_lm)
+    sc = np.array([0.08, 0.08, 0.10, 0.05, 0.04, 0.05])
+    out = []
+    for pid, b in BASE_SHAPES.items():
+        if available is not None and pid not in available:
+            continue
+        out.append((pid, float((((m - np.array(b)) / sc) ** 2).sum())))
+    return sorted(out, key=lambda t: t[1])
 
 
 # Frisyrer som er testet pa egne hoder (tilpasses automatisk til hodeformen)
@@ -1329,8 +1412,7 @@ HAIR_LIBRARY = {
     "107985": "Kort og krollete",
     "140865": "Kort med undercut",
     "126677": "Kort med sideskill",
-    "170374": "Knute pa toppen",
-    "108402": "Lange dreads",
+    "58764": "Kort, bakoverstroket",
 }
 
 
@@ -1366,7 +1448,7 @@ def find_recommended_bases(roots, max_dirs=200000, want=None) -> dict:
 # ---------------------------------------------------------------------------
 # Detaljer: normalkart (face_nrm) fra fotoet - porer, stubb, sma folder fra DITT ansikt
 def detail_normal_map(face: Image.Image, mask: np.ndarray, template_nrm: Image.Image,
-                      strength=2.2, keep_template=0.35) -> Image.Image:
+                      strength=1.1, keep_template=0.6) -> Image.Image:
     """Lager face_nrm: der fotoet dekker ansiktet brukes smadetaljer fra fotoet
     (hoypass av lysstyrken som hoyde), ellers malens normalkart.
     Format som spillets: R = X, G = Y (tangentrom), B = 0, A = 255 (DXT5)."""
