@@ -67,6 +67,8 @@ class OwnHeadSettings:
     shape_amount: float = 0.4    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
     outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
+    width_scale: float = 1.0     # >1 = bredere/tykkere kinn og kjeve (oyne og munn star fast)
+    length_scale: float = 1.0    # <1 = kortere ansikt (haka opp / panna ned; oyne og munn star fast)
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +417,7 @@ class OwnFit(dense.Fit):
                 f[lips] = 0.0
                 amt = amt + np.clip(s.nose_amount - amt, 0, None) * f
         disp = disp * amt[:, None]
+        disp = disp + self._manual_scale(L, s)
         Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
         weld = _weld(P0)
@@ -497,6 +500,31 @@ class OwnFit(dense.Fit):
             far = np.minimum(far, _smoothstep((d - r0) / (r1 - r0)))
         self.region_far = far
         return lo + (hi - lo) * far
+
+    def _manual_scale(self, L, s):
+        """Bredde/lengde for hand: flytter kjeve, kinn, hake og panne, ikke oyne og munn."""
+        w, l = float(s.width_scale), float(s.length_scale)
+        extra = np.zeros_like(L)
+        if abs(w - 1) < 1e-3 and abs(l - 1) < 1e-3:
+            return extra
+        pos = {i: k for k, i in enumerate(self.valid)}
+        far = getattr(self, "region_far", np.ones(len(L)))
+        def mean(grp):
+            ks = [pos[i] for i in grp if i in pos]
+            return L[ks].mean(0) if ks else None
+        eyes = [m for m in (mean(LEFT_EYE_MP), mean(RIGHT_EYE_MP)) if m is not None]
+        cx = float(np.mean([e[0] for e in eyes])) if eyes else float(L[:, 0].mean())
+        # bredde: mest i kinn/kjeve, mindre i tinningene
+        extra[:, 0] = (L[:, 0] - cx) * (w - 1) * far
+        mouth = mean(INNER_LIP_MP + OUTER_LIP_MP)
+        brow = mean(BROW_MP)
+        if mouth is not None:
+            below = L[:, 1] < mouth[1]
+            extra[below, 1] += (L[below, 1] - mouth[1]) * (l - 1)
+        if brow is not None:
+            above = L[:, 1] > brow[1]
+            extra[above, 1] += (L[above, 1] - brow[1]) * (l - 1)
+        return extra
 
     def _anchor_game_parts(self, disp):
         """Holder oyne og munnlinje der spillets oyeepler og tenner sitter."""
@@ -1727,3 +1755,74 @@ def photo_quality(fit: "OwnFit", photo: Image.Image) -> list[str]:
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+def bald_texture(img: Image.Image, stubble: float = 0.25, stubble_rgb=None) -> Image.Image:
+    """Snauklipt/skallet: harbunnen malt pa face_bsm_alp (topp og sider) byttes med hud i
+    pannefargen, med litt skjeggstubb-skygge (stubble 0 = blank skalle, 0.4 = tydelig stubb)."""
+    rgba = np.asarray(img.convert("RGBA"), np.float32) / 255.0
+    a = rgba[..., :3]
+    H, W = a.shape[:2]
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    u, v = (xx + 0.5) / W, (yy + 0.5) / H
+    lum = a @ np.array([0.299, 0.587, 0.114], np.float32)
+    fore = a[int(0.23 * H):int(0.29 * H), int(0.42 * W):int(0.58 * W)].reshape(-1, 3)
+    skin = np.median(fore, 0)
+    sl = float(skin @ np.array([0.299, 0.587, 0.114]))
+    # har = merkbart morkere enn panna, eller tydelig annen farge
+    dcol = np.linalg.norm(a / np.maximum(lum[..., None], 1e-3) - skin / max(sl, 1e-3), axis=-1)
+    hair = np.maximum(_smoothstep((0.9 - lum / max(sl, 1e-3)) / 0.1), _smoothstep((dcol - 0.1) / 0.1))
+    # ansiktet (bryn, oyne, munn, skjegg) og halsen ror vi aldri
+    face = ((u - 0.5) / 0.22) ** 2 + ((v - 0.47) / 0.26) ** 2 < 1
+    region = (v < 0.62) & ~face
+    m = hair * region
+    sm = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((256, 256), Image.BILINEAR), np.float32)
+    up = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((W, H), Image.BILINEAR), np.float32)
+    m = np.clip(up(_gblur_np(sm(m), 5)) * 2.0, 0, 1) * region
+    m = up(_gblur_np(sm(m), 1.5))
+    # hele toppen av hodet er alltid harbunn
+    m = np.maximum(m, _smoothstep((0.14 - v) / 0.05) * (~face))
+    # hud som panna, svakt lysere mot toppen; stubben er en gra-blalig skygge med
+    # struktur fra det gamle haret
+    base = skin[None, None, :] * (1.0 + 0.04 * _smoothstep((0.2 - v) / 0.2))[..., None]
+    if stubble_rgb is not None:
+        sc = np.array(stubble_rgb, np.float32) / 255.0
+    else:
+        g = float(skin.mean())
+        sc = (0.55 * (0.5 * skin + 0.5 * np.array([g, g, g * 1.05]))).astype(np.float32)
+    hp = lum - up(_gblur_np(sm(lum), 2.0))
+    hp = hp / max(float(np.std(hp[m > 0.5])) if (m > 0.5).any() else 1.0, 1e-3)
+    st = np.clip(stubble * (1.0 + 0.2 * hp), 0, 1)[..., None]
+    bald = base * (1 - st) + sc[None, None, :] * st
+    out = a * (1 - m[..., None]) + bald * m[..., None]
+    rgba[..., :3] = np.clip(out, 0, 1)
+    return Image.fromarray((rgba * 255 + 0.5).astype(np.uint8), "RGBA")
+
+
+def make_bald(player_dir, player_id: str, stubble: float = 0.25, stubble_rgb=None) -> dict:
+    """Fjerner frisyren (meshen skjules inni hodet) og maler harbunnen pa ansiktsteksturen
+    som hud med litt stubb. For snauklipte/skallede spillere."""
+    import facecore as fc
+    from pathlib import Path
+    from fmdl import fpk_read, fpk_rebuild
+    from ftex import dds_to_ftex, ftex_to_image
+    player_dir = Path(player_dir)
+    fpk = player_dir / "#Win" / "face.fpk"
+    hair = Fmdl(fpk_read(fpk, "hair_high.fmdl"))
+    face = Fmdl(fpk_read(fpk, "face_high.fmdl"))
+    inside = _head_center(_head_points(face))
+    n = 0
+    for m in hair.meshes:
+        if m.vertex_count < 3 or m.pos_offset is None:
+            continue
+        p = hair.positions(m)
+        hair.set_positions(m, np.repeat(np.asarray(inside, np.float32)[None, :], len(p), 0))
+        n += 1
+    fpk_rebuild(fpk, {"hair_high.fmdl": bytes(hair.data)}, fpk)
+    tex = player_dir / "sourceimages" / "#windx11" / "face_bsm_alp.ftex"
+    img = bald_texture(ftex_to_image(tex), stubble, stubble_rgb)
+    tmp = tex.with_suffix(".dds")
+    tmp.write_bytes(fc.dds_with_mips(img))
+    dds_to_ftex(tmp, tex, tex)
+    tmp.unlink()
+    return {"frisyre skjult (mesher)": n, "harbunn malt som hud": "ja"}

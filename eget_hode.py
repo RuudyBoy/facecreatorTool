@@ -105,10 +105,15 @@ def main(argv=None):
     ap.add_argument("--dybde", type=float, default=1.0, help="skala pa dybden (nese/hake fremover)")
     ap.add_argument("--usymmetrisk", action="store_true")
     ap.add_argument("--form", type=float, default=0.4, help="0 = behold basisens hode (bare tekstur), 1 = full form fra bildene")
+    ap.add_argument("--bredde", type=float, default=1.0, help=">1 = bredere/tykkere ansikt (f.eks. 1.08)")
+    ap.add_argument("--lengde", type=float, default=1.0, help="<1 = kortere ansikt (f.eks. 0.93)")
+    ap.add_argument("--skallet", action="store_true", help="ingen frisyre, harbunnen males som hud med litt stubb")
     a = ap.parse_args(argv)
     s = ownhead.OwnHeadSettings(symmetric=not a.usymmetrisk, detail=a.detaljer, depth_scale=a.dybde,
-                                  shape_amount=a.form)
+                                  shape_amount=a.form, width_scale=a.bredde, length_scale=a.lengde)
     files, _, _ = run(a.forfra, a.profil, a.basis, a.id, a.ut, s)
+    if a.skallet:
+        files.update(ownhead.make_bald(Path(a.ut) / a.id, a.id))
     for k, v in files.items():
         print(f"{k}: {v}")
 

@@ -183,6 +183,10 @@ Nytt i v0.9.8:
 - **Bedre proporsjoner:** Kjeve, kinn og panne følger nå bildet 60 % (ikke 80 %) når glideren står på 0,4, så de passer bedre med øyne og munn.
 - **Varsel om bildet:** Er bildet uskarpt, for lite, overeksponert, med sterkt sidelys, åpen munn eller hodet mye vridd, får du en melding «Om bildet: ...» etter forhåndsvisning.
 
+Nytt i v0.9.9:
+- **Bredde og lengde:** To nye glidere under «Hode»: «Bredere/tykkere ansikt» og «Lengde» (venstre = kortere). Kinn, kjeve, hake og panne flyttes. Øyne og munn står fast, så tennene ikke synes.
+- **Skallet / helt snauklipt:** Under «Frisyre...». Frisyren fjernes og hårbunnen males som hud med litt stubb.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

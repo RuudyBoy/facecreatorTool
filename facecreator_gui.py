@@ -23,6 +23,8 @@ import ownhead
 import shape
 import templates
 
+BALD = "__skallet__"   # frisyrevalg: ingen frisyre, harbunnen males som hud
+
 VIEW = 440  # storrelse pa hvert lerret i piksler
 
 
@@ -302,6 +304,16 @@ class App:
         ttk.Label(oh, text="(0 = basisens hode, 0,4 = anbefalt; hoyere kan gi feil munn i spillet)").pack(side=tk.LEFT)
         ttk.Button(oh, text="Vis 3D (forfra/skratt/side)", command=self.show_own_head).pack(side=tk.LEFT, padx=6)
         self.hair_donor = ""
+        oh2 = ttk.Frame(root)
+        oh2.pack(fill=tk.X, padx=12, pady=0)
+        self.own_width = tk.DoubleVar(value=1.0)
+        self.own_length = tk.DoubleVar(value=1.0)
+        ttk.Label(oh2, text="Bredere/tykkere ansikt").pack(side=tk.LEFT, padx=4)
+        ttk.Scale(oh2, from_=0.9, to=1.15, variable=self.own_width, length=130).pack(side=tk.LEFT, padx=4)
+        ttk.Label(oh2, text="Lengde (venstre = kortere)").pack(side=tk.LEFT, padx=12)
+        ttk.Scale(oh2, from_=0.88, to=1.1, variable=self.own_length, length=130).pack(side=tk.LEFT, padx=4)
+        ttk.Button(oh2, text="Nullstill", command=lambda: (self.own_width.set(1.0), self.own_length.set(1.0))).pack(side=tk.LEFT, padx=6)
+        ttk.Label(oh2, text="(oyne og munn star fast)").pack(side=tk.LEFT)
 
         # har
         hf = ttk.LabelFrame(root, text="Har")
@@ -667,7 +679,8 @@ class App:
     def own_settings(self) -> ownhead.OwnHeadSettings:
         return ownhead.OwnHeadSettings(symmetric=self.symmetric.get(), depth_scale=self.own_depth.get(),
                                        detail=self.own_detail.get(), side_texture=self.own_side_tex.get(),
-                                       shape_amount=self.own_form.get())
+                                       shape_amount=self.own_form.get(),
+                                       width_scale=self.own_width.get(), length_scale=self.own_length.get())
 
     def make_fit(self):
         """Eget hode / presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
@@ -743,15 +756,12 @@ class App:
             found = ownhead.find_hair_library(roots)
         finally:
             self.root.config(cursor="")
-        if not found:
-            messagebox.showinfo("Fant ingen basisfrisyrer",
-                                "Fant ingen av " + ", ".join(ownhead.HAIR_LIBRARY) + ".\n\n"
-                                "Pakk ut frisyrer.zip i app\\templates.")
-            return
         win = tk.Toplevel(self.root)
         win.title("Velg frisyre (farge velges med harfarge-knappen)")
         ttk.Button(win, text="Basisens egen frisyre",
                    command=lambda: (win.destroy(), self.set_hair_donor(""), self._refresh_own())).pack(fill=tk.X, padx=8, pady=3)
+        ttk.Button(win, text="Skallet / helt snauklipt (nesten ikke har)",
+                   command=lambda: (win.destroy(), self.set_hair_donor(BALD), self._refresh_own())).pack(fill=tk.X, padx=8, pady=3)
         for pid, name in ownhead.HAIR_LIBRARY.items():
             if pid in found:
                 def choose(p=found[pid]):
@@ -759,6 +769,8 @@ class App:
                     self.set_hair_donor(str(p))
                     self._refresh_own()
                 ttk.Button(win, text=f"{name}   ({pid})", command=choose).pack(fill=tk.X, padx=8, pady=3)
+        if not found:
+            ttk.Label(win, text="Flere frisyrer: pakk ut frisyrer.zip i app\\templates.").pack(padx=8, pady=4)
 
     def _refresh_own(self):
         if self.fit is not None and isinstance(self.fit, ownhead.OwnFit) and self.result is not None:
@@ -768,6 +780,8 @@ class App:
         self.hair_donor = path or ""
         name = Path(path).name if path else ""
         name = ownhead.HAIR_LIBRARY.get(name, name)
+        if path == BALD:
+            name = "skallet / snauklipt"
         self.hair_donor_lbl.set("Frisyre: " + (name if path else "fra basis"))
 
     def pick_hair_donor(self):
@@ -802,10 +816,12 @@ class App:
             hair = None
             try:
                 src = fc.template_player_dir(self.template_path)
-                hair = ownhead.hair_for_preview(self.fit, src / "#Win" / "face.fpk", self.hair_donor or None)
+                if self.hair_donor != BALD:
+                    hair = ownhead.hair_for_preview(self.fit, src / "#Win" / "face.fpk", self.hair_donor or None)
             except Exception as e:  # noqa: BLE001
                 print("Har i forhandsvisning feilet:", e)
-            img = ownhead.preview_render(self.fit, self.result, 520, hair=hair,
+            tex = ownhead.bald_texture(self.result) if self.hair_donor == BALD else self.result
+            img = ownhead.preview_render(self.fit, tex, 520, hair=hair,
                                          hair_rgb=self.hair_color if self.hair_on.get() else None)
         else:
             img = dense.preview_render(self.fit, self.result, 520)
@@ -903,7 +919,10 @@ class App:
                     files["normalkart"] = nrm
             except Exception as e:  # noqa: BLE001
                 print("Normalkart feilet:", e)
-        if getattr(self, "hair_donor", "") and isinstance(self.fit, ownhead.OwnFit):
+        if getattr(self, "hair_donor", "") == BALD and isinstance(self.fit, ownhead.OwnFit):
+            pid = player_id or self.pid.get()
+            files.update(ownhead.make_bald(Path(out) / pid, pid))
+        elif getattr(self, "hair_donor", "") and isinstance(self.fit, ownhead.OwnFit):
             pid = player_id or self.pid.get()
             files.update(ownhead.swap_hair(Path(out) / pid, self.hair_donor, pid,
                                            hair_color=self.hair_color if self.hair_on.get() else None,
