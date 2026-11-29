@@ -164,6 +164,9 @@ Nytt i v0.9.4 – ryddet program (bare det som er testet i spillet):
 - «Hent fra fotoet» for hårfarge bruker nå bare fotoet (ga brunt før) og velger en litt lysere, varmere tone, fordi håret blir mørkere i spillet.
 - Ingen advarsel om «ujevne øyne» for 58764 (den var feil – øynene er fine i spillet).
 
+Nytt i v0.9.5:
+- **Bare foto forfra:** Profilbildet er valgfritt. Uten det beholder hodet basisens vanlige profil (nese, hake og dybde fra 58764), og ansiktet ditt kommer fra bildet forfra. Med profilbilde får nesa formen fra profilen.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

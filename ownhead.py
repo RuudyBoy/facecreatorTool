@@ -382,7 +382,8 @@ class OwnFit(dense.Fit):
         # hvor mye form som hentes fra bildene; nesa far alltid full form (den er
         # det man kjenner igjen fra siden, og ligger trygt unna tenner/oyeepler)
         amt = np.full(len(disp), float(np.clip(s.shape_amount, 0.0, 1.0)))
-        if s.shape_amount > 0:
+        # uten profilbilde: nesa folger samme styrke (basisens vanlige profil beholdes)
+        if s.shape_amount > 0 and self.profile is not None:
             nose = np.array([i in set(NOSE_MP) for i in self.valid])
             if nose.any():
                 d = np.linalg.norm(L[:, None, :] - L[nose][None, :, :], axis=2).min(1)

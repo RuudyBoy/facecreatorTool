@@ -229,7 +229,7 @@ class App:
         top.pack(fill=tk.X, padx=6, pady=4)
         # Bare det som er testet i spillet og virker, vises (Christian 2026-11-29).
         for txt, cmd in [("1. Foto forfra", self.load_photo),
-                         ("2. Foto fra siden", self.load_side),
+                         ("2. Foto fra siden (valgfritt)", self.load_side),
                          ("3. Velg basis (58764 anbefalt)...", self.pick_recommended_base)]:
             ttk.Button(top, text=txt, command=cmd).pack(side=tk.LEFT, padx=2)
 
