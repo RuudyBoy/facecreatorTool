@@ -373,19 +373,7 @@ class OwnFit(dense.Fit):
         disp[edge, 2] = 0.0   # dybden i ansiktskanten er usikker: la feltet bestemme den
         disp = self._anchor_game_parts(disp)
         disp = shape.clamp_disp(disp, s.max_mm / 1000.0) * float(np.clip(s.shape_amount, 0.0, 1.0))
-        # Munnen lases til basisens form og plass: tenner og munnhule er spillets egne,
-        # sa leppene ma bli der de er (ellers glipper munnen og svart munnhule synes).
-        # Punktene rundt munnen tas ut, sa overgangen til kinn/hake blir glatt.
-        lip_set = set(INNER_LIP_MP) | set(OUTER_LIP_MP)
-        is_lip = np.array([i in lip_set for i in self.valid])
-        mc = L[is_lip].mean(0)
-        near = ((((L[:, 0] - mc[0]) / 0.040) ** 2 + ((L[:, 1] - mc[1]) / 0.024) ** 2 < 1.0)
-                & (L[:, 2] > mc[2] - 0.03) & ~is_lip)
-        # leppene star der tennene er; punktene rundt tas ut, sa formen glir
-        # mykt over til kinn, nese og hake (ingen bretter)
-        disp[is_lip] = 0.0
-        keep = ~near
-        Lc, disp, self._dedupe_ids = _dedupe(L[keep], disp[keep], 0.0025, ids=self.valid[keep])
+        Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
         weld = _weld(P0)
         chin_y = L[:, 1].min()
