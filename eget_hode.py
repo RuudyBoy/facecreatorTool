@@ -72,6 +72,7 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
         fit, front, tmpl.size, lambda pr: fc.build_face(front, tmpl, pts22, tpts, settings_tex, projected=pr)[0],
         hairline_px=pts22[0], log=log)
     log(ownhead.report_text(report))
+    log(ownhead.shape_report(fit))
     log("Eksporterer spillermappe ...")
     files = fc.export_player(face, str(tex_path), out, player_id, front_pts=pts22, side_pts=side_pts,
                              template_pts=tpts, field=fit.field, hide_beard=True)
@@ -79,7 +80,7 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     prev.mkdir(parents=True, exist_ok=True)
     ownhead.preview_render(fit, face, 520).save(prev / "eget_hode.png")
     files["forhandsvisning"] = str(prev / "eget_hode.png")
-    (prev / "kontroll.txt").write_text(ownhead.report_text(report), encoding="utf-8")
+    (prev / "kontroll.txt").write_text(ownhead.report_text(report) + "\n" + ownhead.shape_report(fit), encoding="utf-8")
     return files, fit, face
 
 

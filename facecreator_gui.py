@@ -638,7 +638,7 @@ class App:
                         hairline_px=self.photo.pts[0] if self.photo.pts else None, log=print)
                 finally:
                     self.root.config(cursor="")
-                self.check_report = ownhead.report_text(rep)
+                self.check_report = ownhead.report_text(rep) + "\n" + ownhead.shape_report(self.fit)
                 self.hint.set(self.check_report.replace("\n", "   "))
                 self.result, self.result_mask = fc.build_face(self.photo.img, tmpl, self.photo.pts, tpts, st,
                                                               projected=projected)

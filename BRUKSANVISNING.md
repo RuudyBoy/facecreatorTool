@@ -126,6 +126,12 @@ Nytt i v0.8.2 (ren tekstur):
 - Profilbildet brukes bare der fotoet forfra ikke ser (ører, tinninger og bak kinnene).
 - face.obj har glatte normaler, så hodet ikke ser kantete ut i 3D Viewer.
 
+Nytt i v0.8.3 (glatt form):
+- Formen krølles ikke lenger ved nesebor, lepper og øyelokk. Ansiktspunktene festes i trekantene på modellen, og i folder styrer de bare bredde og høyde, ikke dybde.
+- **Automatisk formkontroll:** Programmet prøver flere glatthetsnivåer og velger det som gir minst knekte trekanter og fortsatt treffer punktene. Resultatet står i kontroll.txt og i 3D-vinduet.
+- Sidene av nesa og kinnene mot ørene får tekstur fra profilbildet i stedet for et utstrakt foto forfra.
+- Testet på flere ulike ansikter (lys og mørk hud), ikke bare ett. Det tar 1–3 minutter per ansikt.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).

@@ -48,6 +48,7 @@ class OwnHeadSettings:
     side_texture: bool = True    # hent kinn/orer fra profilbildet
     depth_scale: float = 1.0     # ekstra skala pa MediaPipe-dybden (1 = som malt)
     detail: float = 0.35         # 0 = bare ditt ansikt, 1 = behold mer av malens smadetaljer
+    snap: bool = False           # tett z-snapping (kan krolle nesebor) - av som standard
     clean_texture: bool = True   # glatt warp av fotoet i UV (ingen revner/bolger)
     max_mm: float = 30.0         # bare en sikkerhetsgrense mot helt feile punkter
 
@@ -101,10 +102,10 @@ def _knn(src: np.ndarray, q: np.ndarray, k: int, chunk=2048):
     return D, I
 
 
-def _dedupe(C: np.ndarray, d: np.ndarray, tol: float):
+def _dedupe(C: np.ndarray, d: np.ndarray, tol: float, ids=None):
     """Slar sammen punkter som ligger nesten oppa hverandre (f.eks. over- og
     underleppe pa en lukket munn) - ellers kan RBF-feltet eksplodere."""
-    keep_c, keep_d, used = [], [], np.zeros(len(C), bool)
+    keep_c, keep_d, keep_i, used = [], [], [], np.zeros(len(C), bool)
     for i in range(len(C)):
         if used[i]:
             continue
@@ -112,7 +113,28 @@ def _dedupe(C: np.ndarray, d: np.ndarray, tol: float):
         used |= near
         keep_c.append(C[near].mean(0))
         keep_d.append(d[near].mean(0))
+        if ids is not None:
+            keep_i.append(set(int(x) for x in np.asarray(ids)[near]))
+    if ids is not None:
+        return np.array(keep_c), np.array(keep_d), keep_i
     return np.array(keep_c), np.array(keep_d)
+
+
+# MediaPipe-punkter i folder: nesebor/nesevinger, leppenes indre kant, oyelokkenes kant
+FOLD_MP = set([79, 309, 59, 289, 60, 290, 166, 392, 20, 250, 75, 305, 240, 460, 99, 328, 97, 326, 98, 327,
+               64, 294, 48, 278, 115, 344, 220, 440, 218, 438, 237, 457, 2, 141, 370, 94, 19, 125, 354,
+               78, 308, 95, 324, 88, 318, 178, 402, 87, 317, 14, 13, 82, 312, 81, 311, 80, 310, 191, 415,
+               33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246,
+               263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466])
+
+
+def _near_fold(_c, ids) -> bool:
+    return bool(ids) and any(i in FOLD_MP for i in ids)
+
+
+def _bary_eval(P, F, bary):
+    tri, bc = bary
+    return (P[F[tri]] * bc[..., None]).sum(1)
 
 
 def _smoothstep(x):
@@ -135,38 +157,73 @@ class SkinField:
         return (w[..., None] * self.D[I]).sum(1)
 
 
-def solve_surface(P0, F, weld, pts, disp, fixed, smooth=0.15, fixed_w=4.0):
+def _bary(P: np.ndarray, F: np.ndarray, pts: np.ndarray):
+    """For hvert punkt: trekanten det ligger naermest og barysentriske vekter."""
+    cen = P[F].mean(1)
+    tri = np.zeros(len(pts), np.int64)
+    bcs = np.zeros((len(pts), 3))
+    dist = np.zeros(len(pts))
+    for k, p in enumerate(pts):
+        cand = np.argsort(((cen - p) ** 2).sum(1))[:12]
+        best = (1e9, 0, np.array([1.0, 0, 0]))
+        for f in cand:
+            a, b, c = P[F[f]]
+            v0, v1, v2 = b - a, c - a, p - a
+            d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
+            den = d00 * d11 - d01 * d01
+            if abs(den) < 1e-20:
+                continue
+            v = (d11 * (v2 @ v0) - d01 * (v2 @ v1)) / den
+            w = (d00 * (v2 @ v1) - d01 * (v2 @ v0)) / den
+            bc = np.clip([1 - v - w, v, w], 0, 1)
+            bc /= bc.sum()
+            dd = np.linalg.norm(bc @ P[F[f]] - p)
+            if dd < best[0]:
+                best = (dd, f, bc)
+        dist[k], tri[k], bcs[k] = best
+    return tri, bcs, dist
+
+
+def solve_surface(P0, F, weld, pts, disp, fixed, smooth=0.15, fixed_w=4.0, z_weight=None):
     """Glatt forskyvning av hele huden som treffer punktene (pts -> pts + disp).
     Loses pa selve nettet (bi-Laplace), sa den buler ikke ut slik RBF kan.
-    fixed: hudvertekser som skal sta i ro (hals mot kroppen)."""
+    Punktene festes barysentrisk i trekanten de ligger i (ikke til naermeste
+    hjorner), sa folder ved nesebor og lepper ikke krolles.
+    fixed: hudvertekser som skal sta i ro (hals mot kroppen).
+    z_weight: vekt per punkt for dybden (0 = bare x/y styres av punktet)."""
     n = weld.max() + 1
-    cnt = np.bincount(weld, minlength=n).astype(np.float64)
-    Pw = np.zeros((n, 3))
-    np.add.at(Pw, weld, P0)
-    Pw /= cnt[:, None]
     e, deg = _neighbors(F, weld, n)
     M = np.eye(n)
     np.add.at(M, (e[:, 0], e[:, 1]), -1.0 / np.maximum(deg[e[:, 0]], 1))
-    A = [smooth * M]
-    rhs = [np.zeros((n, 3))]
-    Dk, Ik = _knn(Pw, pts, 4)
-    wk = 1.0 / (Dk + 1e-4)
-    wk /= wk.sum(1, keepdims=True)
+    tri, bc, _ = _bary(P0, F, pts)
     C = np.zeros((len(pts), n))
-    np.add.at(C, (np.repeat(np.arange(len(pts)), 4), Ik.ravel()), wk.ravel())
-    A.append(C)
-    rhs.append(disp)
+    for k in range(3):
+        np.add.at(C, (np.arange(len(pts)), weld[F[tri, k]]), bc[:, k])
     fw = np.zeros(n, bool)
     fw[weld[fixed]] = True
-    if fw.any():
-        Fm = np.zeros((fw.sum(), n))
-        Fm[np.arange(fw.sum()), np.where(fw)[0]] = fixed_w
-        A.append(Fm)
-        rhs.append(np.zeros((fw.sum(), 3)))
-    A = np.vstack(A)
-    rhs = np.vstack(rhs)
-    X = np.linalg.solve(A.T @ A + 1e-8 * np.eye(n), A.T @ rhs)
+    Fm = np.zeros((fw.sum(), n))
+    Fm[np.arange(fw.sum()), np.where(fw)[0]] = fixed_w
+    S = smooth ** 2 * (M.T @ M) + Fm.T @ Fm + 1e-8 * np.eye(n)
+    X = np.zeros((n, 3))
+    for ax in range(3):
+        w = np.ones(len(pts)) if (ax < 2 or z_weight is None) else np.asarray(z_weight, float)
+        Cw = C * w[:, None]
+        X[:, ax] = np.linalg.solve(S + Cw.T @ C, Cw.T @ disp[:, ax])
     return X[weld]
+
+
+def fold_score(P0, P1, F, region=None) -> float:
+    """Andel (arealvektet) av trekantene der flaten er knekt eller snudd
+    (normalen dreid mer enn 50 grader). 0 = helt glatt deformasjon."""
+    def nrm(P):
+        n = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+        a = np.linalg.norm(n, axis=1)
+        return n / (a[:, None] + 1e-15), a
+    n0, a0 = nrm(P0)
+    n1, _ = nrm(P1)
+    bad = (n0 * n1).sum(1) < np.cos(np.radians(50))
+    w = a0 if region is None else a0 * region
+    return float((bad * w).sum() / (w.sum() + 1e-15))
 
 
 # ---------------------------------------------------------------------------
@@ -293,16 +350,31 @@ class OwnFit(dense.Fit):
         edge = np.array([i in dense.FACE_OVAL for i in self.valid])
         disp[edge, 2] = 0.0   # dybden i ansiktskanten er usikker: la feltet bestemme den
         disp = shape.clamp_disp(disp, s.max_mm / 1000.0)
-        Lc, disp = _dedupe(L, disp, 0.0025)
+        Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
         weld = _weld(P0)
         chin_y = L[:, 1].min()
         back_z = L[:, 2].min() - 0.05
         fixed = np.where((P0[:, 1] < chin_y - 0.04) | (P0[:, 2] < back_z))[0]
-        D = solve_surface(P0, F, weld, Lc, disp, fixed)
-
-        # 3) tett tilpasning av selve hudflaten til ditt ansikt
-        D[:, 2] += self._snap(P0, F, ids, weld, D)
+        # i folder (nesebor, leppekant, oyelokk-kant) er MediaPipe-dybden usikker:
+        # der styrer punktene bare x/y, og dybden folger av glatt form
+        tri_l, bc_l, _ = _bary(P0, F, Lc)
+        self._lc_bary = (tri_l, bc_l)
+        zw = np.array([0.15 if _near_fold(c, Lc_ids) else 1.0 for c, Lc_ids in zip(Lc, self._dedupe_ids)])
+        # automatisk kvalitetskontroll: glatt nok til at ingenting krolles/knekker
+        face_tri = np.zeros(len(F))
+        cen0 = P0[F].mean(1)
+        face_tri[(cen0[:, 2] > L[:, 2].min()) & (cen0[:, 1] > chin_y - 0.01)] = 1.0
+        self.shape_log = []
+        for smooth in (0.08, 0.15, 0.3, 0.6, 1.2):
+            D = solve_surface(P0, F, weld, Lc, disp, fixed, smooth=smooth, z_weight=zw)
+            fs = fold_score(P0, P0 + D, F, face_tri)
+            err = np.median(np.linalg.norm((_bary_eval(P0 + D, F, self._lc_bary) - Lc) - disp, axis=1))
+            self.shape_log.append((smooth, fs, err))
+            if fs < 0.004:
+                break
+        if s.detail < 1.0 and s.snap:
+            D[:, 2] += self._snap(P0, F, ids, weld, D)
         self.field = SkinField(P0, D)
         self.L, self.Q = L, Q
         self.photo_full = photo_lm
@@ -412,6 +484,9 @@ class OwnFit(dense.Fit):
         if self.s.clean_texture:
             try:
                 cw, cc = self._clean_front(photo, tex_size, hairline_px)
+                # der flaten vender bort fra kameraet (nesesider, kinn mot orene) blir fotoet
+                # forfra utstrakt: la profilbildet ta over der
+                cc = cc * self._front_facing_uv(tex_size)
                 # den glatte warpen eier hele ansiktet; 3D-projeksjonen brukes bare utenfor
                 warped = cw * cc[..., None] + warped * (1 - cc[..., None])
                 cover = np.maximum(cc, cover * (1 - cc))
@@ -768,4 +843,27 @@ def _clean_front(self, photo: Image.Image, tex_size, hairline_px=None):
     return out, cover
 
 
+def _front_facing_uv(self, tex_size):
+    W, H = tex_size
+    P0, UV, F, ids = shape.skin_geometry(self.fm)
+    P1 = P0 + self.field(P0)
+    n = shape.vertex_normals(P1, F, ids)
+    att, _, cov = render3d.rasterize(UV * [W - 1, H - 1], P1[:, 2], F, n[:, 2:3].astype(np.float32), (W, H))
+    fac = _smoothstep((att[..., 0] - 0.3) / 0.35)
+    if not (self.s.side_texture and self.profile is not None):
+        fac = np.maximum(fac, 0.6)          # uten profil: bruk fotoet forfra likevel
+    return np.where(cov, fac, 1.0).astype(np.float32)
+
+
 OwnFit._clean_front = _clean_front
+OwnFit._front_facing_uv = _front_facing_uv
+
+
+def shape_report(fit: "OwnFit") -> str:
+    """Kort tekst om formkontrollen (hvor glatt formen ble, og hvor godt den treffer punktene)."""
+    if not getattr(fit, "shape_log", None):
+        return ""
+    smooth, fs, err = fit.shape_log[-1]
+    mark = "OK" if fs < 0.012 else "SJEKK"
+    return (f"Formkontroll: {len(fit.shape_log)} forsok, valgt glatthet {smooth:g}, "
+            f"knekte trekanter {fs * 100:.1f} %, avvik fra punktene {err * 1000:.1f} mm  {mark}")
