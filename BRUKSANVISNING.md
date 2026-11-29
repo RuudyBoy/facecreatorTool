@@ -169,13 +169,19 @@ Nytt i v0.9.5:
 
 Nytt i v0.9.6:
 - **Tre nøytrale basiser** (58764 gjennomsnitt, 170416 langt ansikt, 107985 smalt). «3. Velg basis» setter den som passer best til bildet forfra øverst. Pakk ut basismaler_v3.zip i app\templates.
-- **Form per område:** Kjeve, kinn, panne og ansiktslengde følger bildet 80 %. Rundt øyne og munn er det 40 %, fordi spillets øyeepler og tenner står fast der. Glideren styrer begge (0,4 gir 40/80).
+- **Form per område:** Kjeve, kinn, panne og ansiktslengde følger bildet 80 %. Rundt øyne og munn er det 40 %, fordi spillets øyeepler og tenner står fast der. Glideren styrer begge (0,4 gir 40/60 fra v0.9.8).
 - **Roligere hud:** Smilerynker, poser og harde skygger fra bildet dempes. Øyne, bryn og lepper er skarpe. Normalkartet fra bildet er svakere.
 - **Frisyre…** er tilbake med fem testede frisyrer (pakk ut frisyrer.zip i app\templates).
 
 Nytt i v0.9.7:
 - **Skjeve bilder rettes opp automatisk:** Er hodet litt vridd i bildet forfra (opptil ca. 25°), roteres ansiktet rett før formen lages, så kjeve og kinn blir symmetriske. Siden som vender bort fra kameraet hentes delvis speilvendt fra den andre siden i teksturen.
 - **Uten profilbilde** velges helst en basis med normal nese (170416), fordi 58764 har stor nese.
+
+Nytt i v0.9.8:
+- **Hårlokker i panna fjernes automatisk:** Mørke lokker over brynene byttes ut med hud fra basisen (farget til din hudfarge).
+- **Skygger jevnes ut:** Sterke skygger og lys fra én side trekkes mot et jevnt, symmetrisk lys. Porer og rynker beholdes.
+- **Bedre proporsjoner:** Kjeve, kinn og panne følger nå bildet 60 % (ikke 80 %) når glideren står på 0,4, så de passer bedre med øyne og munn.
+- **Varsel om bildet:** Er bildet uskarpt, for lite, overeksponert, med sterkt sidelys, åpen munn eller hodet mye vridd, får du en melding «Om bildet: ...» etter forhåndsvisning.
 
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.

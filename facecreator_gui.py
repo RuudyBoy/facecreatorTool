@@ -640,6 +640,8 @@ class App:
                 pq = ownhead.profile_quality(self.fit)
                 if pq:
                     self.check_report += "\nADVARSEL: " + pq
+                for w in ownhead.photo_quality(self.fit, self.photo.img):
+                    self.check_report += "\nOm bildet: " + w
                 self.hint.set(self.check_report.replace("\n", "   "))
                 self.result, self.result_mask = fc.build_face(self.photo.img, tmpl, self.photo.pts, tpts, st,
                                                               projected=projected)

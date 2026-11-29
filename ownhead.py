@@ -66,7 +66,7 @@ class OwnHeadSettings:
     max_mm: float = 30.0         # bare en sikkerhetsgrense mot helt feile punkter
     shape_amount: float = 0.4    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
-    outer_amount: float | None = None  # kjeve/kinn/panne; None = 2 x shape_amount (maks 1)
+    outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
 
 
 # ---------------------------------------------------------------------------
@@ -482,7 +482,7 @@ class OwnFit(dense.Fit):
         oyeepler og tenner sitter fast; hoy (outer_amount) for kjeve, kinn, panne og
         ansiktslengde, som ikke henger sammen med noe i spillet. Myk overgang."""
         lo = float(np.clip(s.shape_amount, 0.0, 1.0))
-        hi = float(np.clip(s.outer_amount if s.outer_amount is not None else min(1.0, 2 * lo), lo, 1.0))
+        hi = float(np.clip(s.outer_amount if s.outer_amount is not None else min(1.0, 1.5 * lo), lo, 1.0))
         if lo <= 0:
             return np.zeros(len(L))
         pos = {i: k for k, i in enumerate(self.valid)}
@@ -1072,7 +1072,28 @@ def _skin_gate(self, out, cov, photo, tex_size):
         ImageDraw.Draw(inner).polygon([tuple(p) for p in pts], fill=255)
         inner = inner.filter(ImageFilter.GaussianBlur(W / 200))
     inner = np.asarray(inner, np.float32) / 255.0
-    gate = np.maximum(inner, like)
+    # inne i ansiktet beskyttes bare oyne/bryn/nese/munn; harlokker i panna (lav
+    # hudsannsynlighet) slippes ut og erstattes av hud
+    feat = _feature_mask(self, W, H, r_scale=1.6)
+    lock = inner * (1 - feat) * (1 - like)
+    above = _above_brows_mask(self, W, H)
+    # morke harlokker: mye morkere enn huden rundt i panna (hudmodellen tar ikke alltid
+    # brunt har som ikke-hud)
+    try:
+        a = np.clip(np.asarray(out, np.float32), 0, 1)
+        lum = a @ np.array([0.299, 0.587, 0.114], np.float32)
+        sm = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((256, 256), Image.BILINEAR), np.float32)
+        up = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((W, H), Image.BILINEAR), np.float32)
+        ws = sm(inner * like * (1 - feat) + 1e-4)
+        loc = up(_gblur_np(sm(lum) * ws, 12) / np.maximum(_gblur_np(ws, 12), 1e-4))
+        dark = _smoothstep((0.85 - lum / np.maximum(loc, 1e-3)) / 0.08)
+        dark = up(_gblur_np(np.minimum(sm(dark) * 1.6, 1), 1.5))      # litt storre, myk kant
+        lock = np.maximum(lock, dark * (1 - feat) * above)
+        self.last_lock = lock
+    except Exception:  # noqa: BLE001
+        pass
+    inner = np.clip(inner - lock * above, 0, 1)
+    gate = np.maximum(inner, like * (1 - lock * above))
     # myk kant og ingen enkeltpiksel-stoy
     g = Image.fromarray((gate * 255).astype(np.uint8), "L").resize((512, 512), Image.BILINEAR)
     g = g.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(2)).resize((W, H), Image.BILINEAR)
@@ -1080,6 +1101,7 @@ def _skin_gate(self, out, cov, photo, tex_size):
     self.last_gate = gate
     try:
         out = _calm_skin(self, out, W, H)
+        out = _even_light(self, out, cov * np.clip(gate, 0, 1), W, H)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -1111,6 +1133,62 @@ def _mirror_far_side(self, out, W, H):
 
 
 BROW_MP = [70, 63, 105, 66, 107, 46, 53, 52, 65, 55, 336, 296, 334, 293, 300, 276, 283, 282, 295, 285]
+
+
+def _feature_mask(self, W, H, r_scale=1.0, groups=None):
+    from PIL import ImageDraw
+    pos = {int(i): k for k, i in enumerate(self.valid)}
+    feat = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(feat)
+    r = W / 70 * r_scale
+    for grp in groups or (LEFT_EYE_MP, RIGHT_EYE_MP, BROW_MP, OUTER_LIP_MP, INNER_LIP_MP, NOSE_MP):
+        for i in grp:
+            if i in pos and not np.isnan(self.L_uv[pos[i], 0]):
+                x, y = self.L_uv[pos[i]] * [W - 1, H - 1]
+                d.ellipse([x - r, y - r, x + r, y + r], fill=255)
+    return np.asarray(feat.filter(ImageFilter.GaussianBlur(W / 120)), np.float32) / 255.0
+
+
+def _above_brows_mask(self, W, H):
+    """1 over brynene (panne), 0 under - harlokker henger bare der."""
+    pos = {int(i): k for k, i in enumerate(self.valid)}
+    ys = [self.L_uv[pos[i], 1] for i in BROW_MP if i in pos and not np.isnan(self.L_uv[pos[i], 1])]
+    if not ys:
+        return np.zeros((H, 1), np.float32)
+    yb = (min(ys) - 0.01) * (H - 1)
+    y = np.arange(H, dtype=np.float32)[:, None]
+    return _smoothstep((yb - y) / (H * 0.02)).astype(np.float32)
+
+
+def _gblur_np(x: np.ndarray, sig: float) -> np.ndarray:
+    r = max(1, int(3 * sig))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / max(sig, 1e-3)) ** 2)
+    k /= k.sum()
+    p = np.pad(x, r, mode="edge")
+    y = np.apply_along_axis(lambda v: np.convolve(v, k, "valid"), 1, p)
+    return np.apply_along_axis(lambda v: np.convolve(v, k, "valid"), 0, y).astype(np.float32)
+
+
+def _even_light(self, out, w, W, H, strength=0.7):
+    """Jevner ut sterke skygger og sidelys: stor-skala lysstyrke i ansiktet trekkes
+    mot et rolig, speilsymmetrisk lys. Smadetaljer (porer, rynker, kanter) beholdes."""
+    a = np.clip(np.asarray(out, np.float32), 0, 1)
+    lum = a @ np.array([0.299, 0.587, 0.114], np.float32)
+    ww = np.clip(np.asarray(w, np.float32), 0, 1)
+
+    def wblur(img, sig):
+        def b(x):
+            small = np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((256, 256), Image.BILINEAR), np.float32)
+            small = _gblur_np(small, sig * 256 / W)
+            return np.asarray(Image.fromarray(small, "F").resize((W, H), Image.BILINEAR), np.float32)
+        return b(img * ww) / np.maximum(b(ww), 1e-3)
+    lo = wblur(lum, W / 40)                    # skygger/lysflekker
+    mir = lo[:, ::-1]
+    target = wblur(0.5 * (lo + mir), W / 12)   # rolig, symmetrisk lys
+    gain = np.clip(target / np.maximum(lo, 1e-3), 0.6, 1.6) ** strength
+    k = (ww > 0.05).astype(np.float32)
+    g = 1 + (gain - 1) * k
+    return np.clip(a * g[..., None], 0, 1).astype(np.asarray(out).dtype)
 
 
 def _calm_skin(self, out, W, H, amount=0.45):
@@ -1603,3 +1681,49 @@ def profile_quality(fit: "OwnFit") -> str | None:
         return (f"Profilpunktet «{names[list(PROFILE_TO_MP)[worst]]}» passer ikke med fotoet forfra "
                 f"({max(errs):.0f} mm). Sjekk det i profilbildet.")
     return None
+
+
+def photo_quality(fit: "OwnFit", photo: Image.Image) -> list[str]:
+    """Enkle varsler om fotoet forfra: for vridd, skjevt lys, smil, uskarpt, for lite.
+    Verktoyet retter mye av dette selv, men et godt bilde gir best resultat."""
+    out = []
+    lm = np.asarray(getattr(fit, "photo_full", None), float)
+    if lm.ndim != 2 or len(lm) < 468:
+        return out
+    yaw = abs(getattr(fit, "yaw_deg", 0.0))
+    if yaw > 15:
+        out.append(f"Hodet er vridd ca. {yaw:.0f} grader. Rettes opp, men under 10 grader gir best resultat.")
+    fw = np.linalg.norm(lm[454, :2] - lm[234, :2])
+    if fw < 250:
+        out.append(f"Ansiktet er lite i bildet ({fw:.0f} piksler bredt). Bruk et storre/skarpere bilde for bedre hud.")
+    # smil / apen munn: avstand mellom leppene i forhold til munnbredden
+    mw = np.linalg.norm(lm[291, :2] - lm[61, :2])
+    gap = np.linalg.norm(lm[14, :2] - lm[13, :2])
+    if mw > 0 and gap / mw > 0.12:
+        out.append("Munnen er apen (tenner synes). Et bilde med lukket munn passer bedre til spillets munn.")
+    try:
+        g = np.asarray(photo.convert("L"), np.float32)
+        x0, x1 = int(max(lm[234, 0], 0)), int(min(lm[454, 0], g.shape[1] - 1))
+        y0, y1 = int(max(lm[10, 1], 0)), int(min(lm[152, 1], g.shape[0] - 1))
+        crop = g[y0:y1, x0:x1]
+        if crop.size > 1000:
+            # lys: venstre mot hoyre kinn
+            def cheek(i):
+                x, y = lm[i, :2].astype(int)
+                r = max(4, int(fw * 0.06))
+                return float(g[max(y - r, 0):y + r, max(x - r, 0):x + r].mean())
+            a, b = cheek(50), cheek(280)
+            if min(a, b) > 0 and max(a, b) / min(a, b) > 1.35:
+                out.append("Sterkt lys fra en side. Skyggene jevnes ut automatisk, men jevnt lys forfra er best.")
+            # skarphet: variasjon i Laplace, skalert til ansiktsstorrelse
+            s = 256.0 / max(crop.shape)
+            small = np.asarray(Image.fromarray(crop.astype(np.uint8)).resize(
+                (max(8, int(crop.shape[1] * s)), max(8, int(crop.shape[0] * s)))), np.float32)
+            lap = (small[1:-1, :-2] + small[1:-1, 2:] + small[:-2, 1:-1] + small[2:, 1:-1] - 4 * small[1:-1, 1:-1])
+            if lap.var() < 20:
+                out.append("Bildet ser uskarpt ut. Huden blir bedre med et skarpere bilde.")
+            if crop.mean() > 215:
+                out.append("Ansiktet er veldig lyst (blits/overeksponert). Detaljer i huden kan forsvinne.")
+    except Exception:  # noqa: BLE001
+        pass
+    return out

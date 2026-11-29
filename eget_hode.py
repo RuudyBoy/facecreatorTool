@@ -77,6 +77,8 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     pq = ownhead.profile_quality(fit)
     if pq:
         log("ADVARSEL: " + pq)
+    for w in ownhead.photo_quality(fit, front):
+        log("Om bildet: " + w)
     log("Eksporterer spillermappe ...")
     files = fc.export_player(face, str(tex_path), out, player_id, front_pts=pts22, side_pts=side_pts,
                              template_pts=tpts, field=fit.field, hide_beard=True)
