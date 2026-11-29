@@ -59,6 +59,7 @@ class OwnHeadSettings:
     snap: bool = False           # tett z-snapping (kan krolle nesebor) - av som standard
     clean_texture: bool = True   # glatt warp av fotoet i UV (ingen revner/bolger)
     max_mm: float = 30.0         # bare en sikkerhetsgrense mot helt feile punkter
+    shape_amount: float = 1.0    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
 
 
 # ---------------------------------------------------------------------------
@@ -371,7 +372,7 @@ class OwnFit(dense.Fit):
         edge = np.array([i in dense.FACE_OVAL for i in self.valid])
         disp[edge, 2] = 0.0   # dybden i ansiktskanten er usikker: la feltet bestemme den
         disp = self._anchor_game_parts(disp)
-        disp = shape.clamp_disp(disp, s.max_mm / 1000.0)
+        disp = shape.clamp_disp(disp, s.max_mm / 1000.0) * float(np.clip(s.shape_amount, 0.0, 1.0))
         Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
         weld = _weld(P0)

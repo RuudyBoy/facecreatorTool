@@ -102,8 +102,10 @@ def main(argv=None):
     ap.add_argument("--detaljer", type=float, default=0.35, help="0 = bare ditt ansikt, 1 = mer av basisens smadetaljer")
     ap.add_argument("--dybde", type=float, default=1.0, help="skala pa dybden (nese/hake fremover)")
     ap.add_argument("--usymmetrisk", action="store_true")
+    ap.add_argument("--form", type=float, default=1.0, help="0 = behold basisens hode (bare tekstur), 1 = full form fra bildene")
     a = ap.parse_args(argv)
-    s = ownhead.OwnHeadSettings(symmetric=not a.usymmetrisk, detail=a.detaljer, depth_scale=a.dybde)
+    s = ownhead.OwnHeadSettings(symmetric=not a.usymmetrisk, detail=a.detaljer, depth_scale=a.dybde,
+                                  shape_amount=a.form)
     files, _, _ = run(a.forfra, a.profil, a.basis, a.id, a.ut, s)
     for k, v in files.items():
         print(f"{k}: {v}")

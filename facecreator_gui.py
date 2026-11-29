@@ -303,7 +303,10 @@ class App:
         self.own_depth = tk.DoubleVar(value=od.depth_scale)
         self.own_detail = tk.DoubleVar(value=od.detail)
         self.own_side_tex = tk.BooleanVar(value=od.side_texture)
+        self.own_form = tk.DoubleVar(value=0.4)
         ttk.Checkbutton(oh, text="Bruk Eget hode (trenger foto forfra + profil)", variable=self.own_head).pack(side=tk.LEFT, padx=4)
+        ttk.Label(oh, text="Form fra bildene (0 = basisens hode)").pack(side=tk.LEFT)
+        ttk.Scale(oh, from_=0.0, to=1.0, variable=self.own_form, length=110).pack(side=tk.LEFT, padx=4)
         ttk.Label(oh, text="Dybde (nese/hake frem)").pack(side=tk.LEFT)
         ttk.Scale(oh, from_=0.8, to=1.25, variable=self.own_depth, length=110).pack(side=tk.LEFT, padx=4)
         ttk.Label(oh, text="Basisdetaljer").pack(side=tk.LEFT)
@@ -675,7 +678,8 @@ class App:
 
     def own_settings(self) -> ownhead.OwnHeadSettings:
         return ownhead.OwnHeadSettings(symmetric=self.symmetric.get(), depth_scale=self.own_depth.get(),
-                                       detail=self.own_detail.get(), side_texture=self.own_side_tex.get())
+                                       detail=self.own_detail.get(), side_texture=self.own_side_tex.get(),
+                                       shape_amount=self.own_form.get())
 
     def make_fit(self):
         """Eget hode / presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
