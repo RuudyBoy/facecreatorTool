@@ -1774,6 +1774,9 @@ def bald_texture(img: Image.Image, stubble: float = 0.25, stubble_rgb=None) -> I
     hair = np.maximum(_smoothstep((0.9 - lum / max(sl, 1e-3)) / 0.1), _smoothstep((dcol - 0.1) / 0.1))
     # ansiktet (bryn, oyne, munn, skjegg) og halsen ror vi aldri
     face = ((u - 0.5) / 0.22) ** 2 + ((v - 0.47) / 0.26) ** 2 < 1
+    # orene (UV ca. u 0.135 / 0.865, v 0.47) er hud med egen farge - rores ikke
+    ears = ((np.abs(u - 0.5) - 0.365) / 0.07) ** 2 + ((v - 0.47) / 0.12) ** 2 < 1
+    face = face | ears
     region = (v < 0.62) & ~face
     m = hair * region
     sm = lambda x: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((256, 256), Image.BILINEAR), np.float32)
