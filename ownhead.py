@@ -68,6 +68,7 @@ class OwnHeadSettings:
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
     outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
     depth_3d: float = 1.0        # dybde fra 3D-ansiktsmodellen (3DDFA_V2); 0 = bare MediaPipe
+    width_follow: float | None = 0.9  # hvor mye bredden pa kinn/kjeve folger bildet (None = som formen)
     width_scale: float = 1.0     # >1 = bredere/tykkere kinn og kjeve (oyne og munn star fast)
     length_scale: float = 1.0    # <1 = kortere ansikt (haka opp / panna ned; oyne og munn star fast)
 
@@ -417,7 +418,14 @@ class OwnFit(dense.Fit):
                 lips = np.array([i in set(INNER_LIP_MP) | set(OUTER_LIP_MP) for i in self.valid])
                 f[lips] = 0.0
                 amt = amt + np.clip(s.nose_amount - amt, 0, None) * f
+        # bredden (x) av kinn/kjeve/tinninger folger bildet nesten helt: den henger ikke
+        # sammen med oyeepler/tenner, og er det man ser forst forfra
+        ampx = amt
+        if s.width_follow is not None and s.shape_amount > 0:
+            far = getattr(self, "region_far", np.ones(len(L)))
+            ampx = np.maximum(amt, s.width_follow * far)
         disp = disp * amt[:, None]
+        disp[:, 0] = disp[:, 0] / np.maximum(amt, 1e-6) * ampx
         disp = disp + self._manual_scale(L, s)
         Lc, disp, self._dedupe_ids = _dedupe(L, disp, 0.0025, ids=self.valid)
         P0, UV, F, ids = shape.skin_geometry(fm)
@@ -736,7 +744,7 @@ def prepare(template_tex_path, template_img: Image.Image, photo_lm, s: OwnHeadSe
     if front_img is not None and s.depth_3d > 0:
         try:
             import face3d
-            photo_lm = face3d.improve_depth(front_img, photo_lm, s.depth_3d)
+            photo_lm = face3d.improve_depth(front_img, photo_lm, s.depth_3d, width=0.6 * s.depth_3d)
         except Exception as e:  # noqa: BLE001
             print("3D-modellen feilet, bruker vanlig dybde:", e)
     pdir = facecore.template_player_dir(template_tex_path)

@@ -138,10 +138,12 @@ def fit(photo, landmarks_px: np.ndarray, iters: int = 2) -> dict:
     return {"param": param, "roi": roi, "R": R, "offset": off, "shape": a_shp, "exp": a_exp}
 
 
-def image_vertices(param, roi, idx=None) -> np.ndarray:
+def image_vertices(param, roi, idx=None, expression=True) -> np.ndarray:
     """BFM-punktene i bildekoordinater (x, y piksler, z i piksler)."""
     m = model()
     R, off, a_shp, a_exp = _parse(param)
+    if not expression:
+        a_exp = a_exp * 0
     if idx is None:
         base = m.u + m.w_shp @ a_shp + m.w_exp @ a_exp
     else:
@@ -169,7 +171,7 @@ def neutral_shape(res: dict, with_expression: bool = False) -> np.ndarray:
     return base.reshape(3, -1, order="F").T.astype(np.float32)
 
 
-def depth_at(res: dict, pts_px: np.ndarray, grid: int = 512):
+def depth_at(res: dict, pts_px: np.ndarray, grid: int = 512, return_xy: bool = False):
     """3DDFA-dybden (z i piksler, storre = naermere kamera) og ansiktsdekning i punktene
     pts_px (N,2). Rasteriserer BFM-flaten med z-buffer, sa bare den synlige flaten brukes."""
     import render3d
@@ -179,46 +181,71 @@ def depth_at(res: dict, pts_px: np.ndarray, grid: int = 512):
     k = grid / max(ex - sx, ey - sy)
     xy = np.column_stack([(V[:, 0] - sx) * k, (V[:, 1] - sy) * k]).astype(np.float32)
     F = m.tri.T if m.tri.shape[0] == 3 else m.tri
-    att, zb, cov = render3d.rasterize(xy, V[:, 2], F, V[:, 2:3].astype(np.float32), (grid, grid))
+    V0 = image_vertices(res["param"], res["roi"], expression=False)   # samme person uten smil/uttrykk
+    attrs = np.column_stack([V[:, 2], V0[:, 0], V0[:, 1]]).astype(np.float32)
+    att, zb, cov = render3d.rasterize(xy, V[:, 2], F, attrs, (grid, grid))
     p = (np.asarray(pts_px, float)[:, :2] - [sx, sy]) * k
-    z = render3d.sample(np.where(cov, att[..., 0], np.nan)[..., None].astype(np.float32), p[:, 0], p[:, 1])[:, 0]
+    s3 = render3d.sample(np.where(cov[..., None], att, np.nan).astype(np.float32), p[:, 0], p[:, 1])
     ok = render3d.sample(cov[..., None].astype(np.float32), p[:, 0], p[:, 1])[:, 0] > 0.99
-    return z, ok & ~np.isnan(z)
+    ok = ok & ~np.isnan(s3).any(1)
+    if return_xy:
+        return s3[:, 0], ok, s3[:, 1:3]
+    return s3[:, 0], ok
 
 
-def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, log=None) -> np.ndarray:
-    """Bytter dybden (z) i MediaPipe-punktene med 3DDFA-dybden. x/y beholdes (MediaPipe
-    treffer bedre i bildet). Punkter utenfor 3DDFA-flaten far MediaPipe-dybden pluss
-    forskjellen fra naboene, sa overgangen blir glatt."""
+def _fill(vals, ok, P):
+    """Verdier for punkter utenfor 3DDFA-flaten: vektet snitt av de 6 naermeste."""
+    out = vals.copy()
+    Pok, vok = P[ok], vals[ok]
+    for i in np.where(~ok)[0]:
+        dd = np.linalg.norm(Pok - P[i], axis=1)
+        nn = np.argsort(dd)[:6]
+        w = 1.0 / (dd[nn] + 1e-3)
+        out[i] = (vok[nn] * w[:, None]).sum(0) / w.sum() if vals.ndim == 2 else (vok[nn] * w).sum() / w.sum()
+    return out
+
+
+def _smooth01(t):
+    t = np.clip(t, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+STABLE_MP = [33, 133, 362, 263, 168, 6, 197, 1]   # oyekroker + neserygg: felles referanse
+
+
+def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0.6, log=None) -> np.ndarray:
+    """3D-modellen (3DDFA) forbedrer MediaPipe-punktene:
+    - dybden (z) byttes med 3DDFA-dybden (glir tilbake til MediaPipe ved orene)
+    - bredde/omriss (x, y) av kinn, kjeve og hake trekkes mot 3D-modellens form uten
+      smil/uttrykk (width = hvor mye). Oyne, nese og munn beholder MediaPipe-plasseringen."""
     mesh = np.asarray(mesh, float).copy()
-    if not available() or amount <= 0:
+    if not available() or (amount <= 0 and width <= 0):
         return mesh
     res = fit(photo, mesh[:, :2])
-    z, ok = depth_at(res, mesh[:, :2])
+    z, ok, xy0 = depth_at(res, mesh[:, :2], return_xy=True)
     if ok.sum() < 100:
         if log:
-            log("3D-modellen fant ikke ansiktet - bruker vanlig dybde.")
+            log("3D-modellen fant ikke ansiktet - bruker vanlig form.")
         return mesh
-    zn = -z                                   # MediaPipe: mindre z = naermere kamera
-    d = np.zeros(len(mesh))
-    d[ok] = zn[ok] - mesh[ok, 2]
-    d[ok] -= np.median(d[ok])                 # samme nullpunkt som MediaPipe
-    bad = np.where(~ok)[0]
-    if len(bad):
-        P = mesh[ok, :2]
-        for i in bad:
-            dd = np.linalg.norm(P - mesh[i, :2], axis=1)
-            nn = np.argsort(dd)[:6]
-            w = 1.0 / (dd[nn] + 1e-3)
-            d[i] = (d[ok][nn] * w).sum() / w.sum()
-    # ytterst mot orene (kjevekant/tinninger) er 3DDFA-flaten usikker og orene i spillet
-    # sitter fast: der glir vi tilbake til MediaPipe-dybden
+    P = mesh[:, :2]
     c = mesh[[33, 263, 1, 152], :2].mean(0)
     half = max(np.ptp(mesh[:, 0]) / 2, 1.0)
     rx = np.abs(mesh[:, 0] - c[0]) / half
-    t = np.clip((rx - 0.55) / 0.3, 0, 1)
-    edge = 1 - t * t * (3 - 2 * t)
-    # 0 midt i ansiktet (nesetipp) som felles nullpunkt
+    # --- dybde ---
+    d = np.zeros(len(mesh))
+    d[ok] = -z[ok] - mesh[ok, 2]
+    d = _fill(d, ok, P)
     d = d - d[1]
+    edge = 1 - _smooth01((rx - 0.55) / 0.3)
     mesh[:, 2] += amount * d * edge
+    # --- bredde / omriss ---
+    if width > 0:
+        dxy = np.zeros((len(mesh), 2))
+        dxy[ok] = xy0[ok] - P[ok]
+        dxy = _fill(dxy, ok, P)
+        dxy -= np.median(dxy[[i for i in STABLE_MP if ok[i]] or [1]], 0)
+        # bare utover i ansiktet (kinn, kjeve, hake), ikke oyne/nese/munn
+        ry = (mesh[:, 1] - c[1]) / half
+        outer = np.maximum(_smooth01((rx - 0.35) / 0.35), _smooth01((ry - 0.55) / 0.3))
+        mesh[:, :2] += width * dxy * outer[:, None]
     return mesh
