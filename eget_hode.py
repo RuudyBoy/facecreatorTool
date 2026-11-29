@@ -43,7 +43,7 @@ def upscale_template(tmpl: Image.Image, size=2048) -> Image.Image:
     return Image.merge("RGBA", (*rgb.split(), a))
 
 
-def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
+def run(front_path, side_path, basis, player_id, out, settings=None, log=print, extra_paths=None):
     s = settings or ownhead.OwnHeadSettings()
     front = open_photo(front_path)
     side = open_photo(side_path) if side_path else None
@@ -60,7 +60,8 @@ def run(front_path, side_path, basis, player_id, out, settings=None, log=print):
     tex_path = find_texture(Path(basis))
     tmpl = fc.load_rgba(str(tex_path))
     log("Bygger ditt eget hode og legger basismodellen over ...")
-    fit = ownhead.prepare(str(tex_path), tmpl, mesh, s, side, side_pts, front_img=front)
+    extra = [open_photo(p) for p in (extra_paths or [])]
+    fit = ownhead.prepare(str(tex_path), tmpl, mesh, s, side, side_pts, front_img=front, extra_imgs=extra, log=log)
     if fit is None:
         raise SystemExit("Basismappa mangler #Win/face.fpk, eller ansiktet ble ikke funnet pa modellen.")
     tmpl = upscale_template(tmpl)
@@ -107,13 +108,14 @@ def main(argv=None):
     ap.add_argument("--form", type=float, default=0.4, help="0 = behold basisens hode (bare tekstur), 1 = full form fra bildene")
     ap.add_argument("--bredde", type=float, default=1.0, help=">1 = bredere/tykkere ansikt (f.eks. 1.08)")
     ap.add_argument("--lengde", type=float, default=1.0, help="<1 = kortere ansikt (f.eks. 0.93)")
+    ap.add_argument("--ekstra", nargs="*", default=[], help="flere bilder av personen (litt skjevt/fra flere vinkler)")
     ap.add_argument("--uten-3d", action="store_true", help="ikke bruk 3D-modellen (3DDFA) for dybden")
     ap.add_argument("--skallet", action="store_true", help="ingen frisyre, harbunnen males som hud med litt stubb")
     a = ap.parse_args(argv)
     s = ownhead.OwnHeadSettings(symmetric=not a.usymmetrisk, detail=a.detaljer, depth_scale=a.dybde,
                                   shape_amount=a.form, width_scale=a.bredde, length_scale=a.lengde,
                                   depth_3d=0.0 if a.uten_3d else 1.0)
-    files, _, _ = run(a.forfra, a.profil, a.basis, a.id, a.ut, s)
+    files, _, _ = run(a.forfra, a.profil, a.basis, a.id, a.ut, s, extra_paths=a.ekstra)
     if a.skallet:
         files.update(ownhead.make_bald(Path(a.ut) / a.id, a.id))
     for k, v in files.items():

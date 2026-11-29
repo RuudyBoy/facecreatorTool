@@ -190,6 +190,7 @@ Nytt i v0.9.9:
 Nytt i v1.0 (3D-modell):
 - **3D-ansiktsmodell for dybden:** Programmet bruker nå en AI-modell (3DDFA_V2) som er trent på ekte 3D-skanninger av hoder. Den anslår hvor flatt eller rundt ansiktet er (kinn, kjeve, nese, panne) fra ett bilde forfra. Før gjettet vi dybden nesten likt for alle. Den kjører på din PC uten skjermkort og uten nye programmer. Kan slås av med haken «3D-modell for dybden».
 - **Bredde fra bildet:** Kinn, kjeve og tinninger følger bredden i bildet nesten helt (90 %), og 3D-modellen fjerner smil/uttrykk fra omrisset. Øyne og munn står fortsatt fast.
+- **Flere bilder (v1.2):** Knappen «+ Flere bilder» tar 1-5 ekstra bilder av samme person, gjerne litt fra siden (opptil ca. 55°). 3D-formen blir snittet av alle bildene. Bilder 15-45° fra siden teller mest, fordi de viser dybden. Fotoet forfra brukes alltid også speilvendt, som gjør formen stabilere selv med bare ett bilde.
 - Lisens: vektene er gratis til privat bruk, ikke til salg (se LISENS_3DDFA.txt).
 
 Kjente begrensninger i første versjon:

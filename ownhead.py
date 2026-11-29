@@ -736,7 +736,8 @@ class OwnFit(dense.Fit):
 
 
 def prepare(template_tex_path, template_img: Image.Image, photo_lm, s: OwnHeadSettings | None = None,
-            side_img: Image.Image | None = None, side_pts=None, front_img: Image.Image | None = None) -> OwnFit | None:
+            side_img: Image.Image | None = None, side_pts=None, front_img: Image.Image | None = None,
+            extra_imgs=None, log=print) -> OwnFit | None:
     """Lager OwnFit for basismodellen (None hvis den ikke ligger i en face-mappe med face.fpk)."""
     from fmdl import fpk_read
     import facecore
@@ -744,7 +745,8 @@ def prepare(template_tex_path, template_img: Image.Image, photo_lm, s: OwnHeadSe
     if front_img is not None and s.depth_3d > 0:
         try:
             import face3d
-            photo_lm = face3d.improve_depth(front_img, photo_lm, s.depth_3d, width=0.6 * s.depth_3d)
+            photo_lm = face3d.improve_depth(front_img, photo_lm, s.depth_3d, width=0.6 * s.depth_3d,
+                                            log=log, extra_photos=extra_imgs)
         except Exception as e:  # noqa: BLE001
             print("3D-modellen feilet, bruker vanlig dybde:", e)
     pdir = facecore.template_player_dir(template_tex_path)

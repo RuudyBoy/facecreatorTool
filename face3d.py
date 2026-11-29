@@ -213,7 +213,55 @@ def _smooth01(t):
 STABLE_MP = [33, 133, 362, 263, 168, 6, 197, 1]   # oyekroker + neserygg: felles referanse
 
 
-def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0.6, log=None) -> np.ndarray:
+def yaw_deg(res: dict) -> float:
+    """Hvor mye hodet er vridd i bildet (grader, fortegn = retning)."""
+    R = res["R"] / np.linalg.norm(res["R"][0])
+    return float(np.degrees(np.arcsin(np.clip(-R[2, 0], -1, 1))))
+
+
+def combine_shapes(res: dict, extra_photos, log=None, max_yaw: float = 55.0) -> dict:
+    """Flere bilder av samme person (rett forfra, litt skjevt, fra siden): 3D-modellen
+    leser formen i hvert bilde, og snittet brukes. Bilder tatt litt fra siden viser dybden
+    (nese, kinn, hake) mye bedre enn bildet forfra, og snittet fjerner tilfeldige feil."""
+    import autopoints
+    shapes, weights, used = [res["shape"]], [1.0], []
+    for k, img in enumerate(extra_photos or []):
+        try:
+            lm = autopoints.dense_front(img)
+            if lm is None:
+                if log:
+                    log(f"Ekstra bilde {k + 1}: fant ikke ansiktet - hoppes over.")
+                continue
+            r = fit(img, lm[:, :2])
+            y = yaw_deg(r)
+            if abs(y) > max_yaw:
+                if log:
+                    log(f"Ekstra bilde {k + 1}: for mye fra siden ({y:.0f} grader) - hoppes over.")
+                continue
+            # bilder litt fra siden (15-45 grader) teller mest: der synes dybden
+            w = 1.0 + 1.0 * np.clip((abs(y) - 8) / 20, 0, 1)
+            shapes.append(r["shape"])
+            weights.append(w)
+            used.append(f"{y:+.0f}")
+        except Exception as e:  # noqa: BLE001
+            if log:
+                log(f"Ekstra bilde {k + 1} feilet: {e}")
+    if len(shapes) == 1:
+        return res
+    w = np.array(weights)[:, None]
+    mean = (np.array(shapes) * w).sum(0) / w.sum()
+    out = dict(res)
+    out["shape"] = mean.astype(np.float32)
+    p = res["param"].copy()
+    p[12:52] = mean
+    out["param"] = p
+    if log:
+        log(f"3D-form fra {len(shapes)} bilder (vinkler: 0, {', '.join(used)} grader).")
+    return out
+
+
+def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0.6, log=None,
+                  extra_photos=None) -> np.ndarray:
     """3D-modellen (3DDFA) forbedrer MediaPipe-punktene:
     - dybden (z) byttes med 3DDFA-dybden (glir tilbake til MediaPipe ved orene)
     - bredde/omriss (x, y) av kinn, kjeve og hake trekkes mot 3D-modellens form uten
@@ -222,6 +270,10 @@ def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0
     if not available() or (amount <= 0 and width <= 0):
         return mesh
     res = fit(photo, mesh[:, :2])
+    # speilvendt fotoforfra er et "gratis" ekstra bilde: 3D-modellens form fra ett bilde
+    # varierer mye (speilet bilde gir 40-70 % annen form), snittet er mye stabilere
+    from PIL import ImageOps
+    res = combine_shapes(res, [ImageOps.mirror(photo.convert("RGB"))] + list(extra_photos or []), log)
     z, ok, xy0 = depth_at(res, mesh[:, :2], return_xy=True)
     if ok.sum() < 100:
         if log:

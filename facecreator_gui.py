@@ -232,6 +232,7 @@ class App:
         # Bare det som er testet i spillet og virker, vises (Christian 2026-11-29).
         for txt, cmd in [("1. Foto forfra", self.load_photo),
                          ("2. Foto fra siden (valgfritt)", self.load_side),
+                         ("+ Flere bilder (valgfritt)...", self.load_extra),
                          ("3. Velg basis (beste velges ut fra bildet)...", self.pick_recommended_base)]:
             ttk.Button(top, text=txt, command=cmd).pack(side=tk.LEFT, padx=2)
 
@@ -384,6 +385,18 @@ class App:
             self.photo.pts, self.photo.rotation = [], 0
             self.photo.set_image(open_photo(path))
             self.update_hint()
+
+    def load_extra(self, paths=None):
+        """Flere bilder av samme person fra litt forskjellige vinkler (3D-formen blir sikrere)."""
+        paths = paths or filedialog.askopenfilenames(
+            title="Velg 1-5 ekstra bilder av samme person (gjerne litt fra siden)",
+            filetypes=[("Bilder", "*.jpg *.jpeg *.png *.bmp *.webp")])
+        if paths:
+            self.extra_paths = list(paths)[:5]
+            self.extra_imgs = [open_photo(p) for p in self.extra_paths]
+            self.fit = None
+            messagebox.showinfo("Flere bilder", f"{len(self.extra_imgs)} ekstra bilder lagt til. "
+                                "De brukes til 3D-formen ved neste forhandsvisning.")
 
     def load_side(self, path=None):
         path = path or filedialog.askopenfilename(filetypes=[("Bilder", "*.jpg *.jpeg *.png *.bmp *.webp")])
@@ -706,7 +719,7 @@ class App:
                 side_ok = self.side.img is not None and self.side.done
                 return ownhead.prepare(self.template_path, self.template_img, self.photo_dense, self.own_settings(),
                                        self.side.img if side_ok else None, self.side.pts if side_ok else None,
-                                       front_img=self.photo.img)
+                                       front_img=self.photo.img, extra_imgs=getattr(self, "extra_imgs", None))
             return dense.prepare(self.template_path, self.template_img, self.photo_dense, self.shape_settings(),
                                  self.tpts1024(), self.side.pts if self.side.done else None)
         finally:
