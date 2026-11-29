@@ -93,3 +93,29 @@ Kopier `<ID>`-mappen til `D:\SP Football Life 2027\SiderAddons\livecpk\Custom Fa
 - Skjelettet (bein for øyne og kjeve) flyttes ikke. Ved store endringer kan øyne og munn bevege seg litt feil i animasjoner.
 - `face_diff.bin` beholdes fra templaten.
 - Alfakanalen (maske for hår, skjegg og bryn) beholdes fra templaten.
+
+## Eget hode (ny, v0.8)
+
+Lager hodeformen helt fra bildene dine i stedet for å låne formen fra en annen spiller.
+Malen (her kalt *basis*) gir bare «nettet» spillet krever: skjelett, UV-kart, hull til øyne/munn og materialer.
+
+Slik gjør du det:
+1. Last inn **foto forfra** og **foto fra siden**, og trykk Auto på begge (sjekk profilpunktene).
+2. Last inn en basis (face_bsm_alp i en face-mappe). Hvilken spiller spiller liten rolle for formen.
+   Testet: 107985, 108402, 170374 og 170416 gir renest resultat. 126677/140865 kan få en mørk stripe ved øret.
+3. La «Bruk Eget hode» være på. Trykk **Vis 3D** for å se hodet forfra, skrått og fra siden.
+4. Eksporter som før (Spiller-ID = mappenavn).
+
+Innstillinger:
+- **Dybde**: skalerer hvor langt nese/munn/hake stikker frem (1 = som målt).
+- **Basisdetaljer**: 0 = bare ditt ansikt, høyere = behold mer av basisens små former (nesebor, lepper).
+- **Kinn/ører fra profilbildet**: tekstur på sidene av hodet hentes fra sidebildet (speilet til den andre siden).
+
+Uten GUI (raskt å teste flere basiser):
+
+    .venv\Scripts\python.exe eget_hode.py --forfra foto.jpg --profil side.jpg --basis "D:\...\face\real\108402" --id 123456 --ut out
+
+Kjente begrensninger i første versjon:
+- Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
+- Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).
+- Normalkart (face_nrm) kommer fortsatt fra basisen.

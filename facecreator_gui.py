@@ -19,6 +19,7 @@ from PIL import Image, ImageOps, ImageTk
 import autopoints
 import dense
 import facecore as fc
+import ownhead
 import shape
 import templates
 
@@ -293,6 +294,22 @@ class App:
         ttk.Button(so, text="Sculpt...", command=self.open_sculpt).pack(side=tk.LEFT, padx=6)
         ttk.Button(so, text="Forhandsvis hodeform", command=self.preview_shape).pack(side=tk.LEFT, padx=6)
         self.sculpt_vars = {k: tk.DoubleVar(value=0.0) for k in shape.SCULPT}
+
+        # NY: eget hode fra bildene (malen gir bare nettet)
+        oh = ttk.LabelFrame(root, text="Eget hode (ny) - formen lages helt fra bildene, malen gir bare nettet")
+        oh.pack(fill=tk.X, padx=6, pady=2)
+        od = ownhead.OwnHeadSettings()
+        self.own_head = tk.BooleanVar(value=True)
+        self.own_depth = tk.DoubleVar(value=od.depth_scale)
+        self.own_detail = tk.DoubleVar(value=od.detail)
+        self.own_side_tex = tk.BooleanVar(value=od.side_texture)
+        ttk.Checkbutton(oh, text="Bruk Eget hode (trenger foto forfra + profil)", variable=self.own_head).pack(side=tk.LEFT, padx=4)
+        ttk.Label(oh, text="Dybde (nese/hake frem)").pack(side=tk.LEFT)
+        ttk.Scale(oh, from_=0.8, to=1.25, variable=self.own_depth, length=110).pack(side=tk.LEFT, padx=4)
+        ttk.Label(oh, text="Basisdetaljer").pack(side=tk.LEFT)
+        ttk.Scale(oh, from_=0.0, to=1.0, variable=self.own_detail, length=110).pack(side=tk.LEFT, padx=4)
+        ttk.Checkbutton(oh, text="Kinn/orer fra profilbildet", variable=self.own_side_tex).pack(side=tk.LEFT, padx=4)
+        ttk.Button(oh, text="Vis 3D (forfra/skratt/side)", command=self.show_own_head).pack(side=tk.LEFT, padx=6)
 
         # har
         hf = ttk.LabelFrame(root, text="Har")
@@ -603,8 +620,8 @@ class App:
                 tb = traceback.extract_tb(e.__traceback__)[-1]
                 e = f"{e}  ({Path(tb.filename).name}:{tb.lineno})"
                 self.fit, projected = None, None
-                messagebox.showwarning("Presis modus feilet",
-                                       f"Presis modus virket ikke med denne malen:\n{e}\n\n"
+                messagebox.showwarning("Eget hode / presis modus feilet",
+                                       f"Eget hode / presis modus virket ikke med denne malen:\n{e}\n\n"
                                        "Bruker vanlig metode i stedet.")
             self.result, self.result_mask = fc.build_face(self.photo.img, self.template_img,
                                            self.photo.pts, self.tmpl.pts, self.settings(), projected=projected)
@@ -622,9 +639,14 @@ class App:
         w, h = self.template_img.size
         return [[x * 1024.0 / w, y * 1024.0 / h] for x, y in self.tmpl.pts]
 
+    def own_settings(self) -> ownhead.OwnHeadSettings:
+        return ownhead.OwnHeadSettings(symmetric=self.symmetric.get(), depth_scale=self.own_depth.get(),
+                                       detail=self.own_detail.get(), side_texture=self.own_side_tex.get())
+
     def make_fit(self):
-        """Presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
-        if not (self.precise.get() and self.make_shape.get()):
+        """Eget hode / presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
+        own = self.own_head.get() and self.make_shape.get()
+        if not own and not (self.precise.get() and self.make_shape.get()):
             return None
         if self.photo_dense is None and autopoints.mediapipe_available():
             self.root.config(cursor="watch"); self.root.update()
@@ -638,10 +660,36 @@ class App:
             return None
         self.root.config(cursor="watch"); self.root.update()
         try:
+            if own:
+                side_ok = self.side.img is not None and self.side.done
+                return ownhead.prepare(self.template_path, self.template_img, self.photo_dense, self.own_settings(),
+                                       self.side.img if side_ok else None, self.side.pts if side_ok else None)
             return dense.prepare(self.template_path, self.template_img, self.photo_dense, self.shape_settings(),
                                  self.tpts1024(), self.side.pts if self.side.done else None)
         finally:
             self.root.config(cursor="")
+
+    def show_own_head(self):
+        """Lager tekstur + eget hode og viser det i et eget vindu."""
+        if self.photo.img is None or self.template_img is None:
+            messagebox.showerror("Mangler", "Last inn foto forfra, profilfoto og en basis (face_bsm_alp) forst.")
+            return
+        if not self.own_head.get():
+            self.own_head.set(True)
+        if not self.preview() or self.fit is None:
+            return
+        img = ownhead.preview_render(self.fit, self.result, 520) if isinstance(self.fit, ownhead.OwnFit) \
+            else dense.preview_render(self.fit, self.result, 520)
+        win = tk.Toplevel(self.root)
+        win.title("Eget hode - 3D-forhandsvisning")
+        photo = ImageTk.PhotoImage(img)
+        lbl = tk.Label(win, image=photo)
+        lbl.image = photo
+        lbl.pack()
+        txt = "Formen kommer fra bildene dine. Basismalen gir bare nettet (skjelett, UV, oyne/munn)."
+        if isinstance(self.fit, ownhead.OwnFit) and self.fit.profile is None:
+            txt += "\nProfilbildet ble ikke brukt (mangler eller profilpunkter ikke satt) - dybden er bare fra fotoet forfra."
+        ttk.Label(win, text=txt).pack(pady=4)
 
     def point_warnings(self) -> list[str]:
         w = []
@@ -659,6 +707,9 @@ class App:
         fpk = src / "#Win" / "face.fpk" if src else None
         if fpk is None or not fpk.exists():
             messagebox.showerror("Mangler", "Fant ikke #Win\\face.fpk ved templaten.")
+            return
+        if self.own_head.get():
+            self.show_own_head()
             return
         if self.precise.get():
             if not self.preview():
