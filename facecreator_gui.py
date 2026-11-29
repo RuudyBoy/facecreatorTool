@@ -314,6 +314,8 @@ class App:
         ttk.Scale(oh2, from_=0.88, to=1.1, variable=self.own_length, length=130).pack(side=tk.LEFT, padx=4)
         ttk.Button(oh2, text="Nullstill", command=lambda: (self.own_width.set(1.0), self.own_length.set(1.0))).pack(side=tk.LEFT, padx=6)
         ttk.Label(oh2, text="(oyne og munn star fast)").pack(side=tk.LEFT)
+        self.own_3d = tk.BooleanVar(value=True)
+        ttk.Checkbutton(oh2, text="3D-modell for dybden (kinn, kjeve, nese)", variable=self.own_3d).pack(side=tk.LEFT, padx=12)
 
         # har
         hf = ttk.LabelFrame(root, text="Har")
@@ -680,7 +682,8 @@ class App:
         return ownhead.OwnHeadSettings(symmetric=self.symmetric.get(), depth_scale=self.own_depth.get(),
                                        detail=self.own_detail.get(), side_texture=self.own_side_tex.get(),
                                        shape_amount=self.own_form.get(),
-                                       width_scale=self.own_width.get(), length_scale=self.own_length.get())
+                                       width_scale=self.own_width.get(), length_scale=self.own_length.get(),
+                                       depth_3d=1.0 if self.own_3d.get() else 0.0)
 
     def make_fit(self):
         """Eget hode / presis modus: 478 punkter i fotoet og pa modellen. None = bruk vanlig metode."""
@@ -702,7 +705,8 @@ class App:
             if own:
                 side_ok = self.side.img is not None and self.side.done
                 return ownhead.prepare(self.template_path, self.template_img, self.photo_dense, self.own_settings(),
-                                       self.side.img if side_ok else None, self.side.pts if side_ok else None)
+                                       self.side.img if side_ok else None, self.side.pts if side_ok else None,
+                                       front_img=self.photo.img)
             return dense.prepare(self.template_path, self.template_img, self.photo_dense, self.shape_settings(),
                                  self.tpts1024(), self.side.pts if self.side.done else None)
         finally:

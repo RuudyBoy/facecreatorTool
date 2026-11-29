@@ -67,6 +67,7 @@ class OwnHeadSettings:
     shape_amount: float = 0.4    # 0 = behold basisens hode (bare ny tekstur), 1 = full form fra bildene
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
     outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
+    depth_3d: float = 1.0        # dybde fra 3D-ansiktsmodellen (3DDFA_V2); 0 = bare MediaPipe
     width_scale: float = 1.0     # >1 = bredere/tykkere kinn og kjeve (oyne og munn star fast)
     length_scale: float = 1.0    # <1 = kortere ansikt (haka opp / panna ned; oyne og munn star fast)
 
@@ -727,11 +728,17 @@ class OwnFit(dense.Fit):
 
 
 def prepare(template_tex_path, template_img: Image.Image, photo_lm, s: OwnHeadSettings | None = None,
-            side_img: Image.Image | None = None, side_pts=None) -> OwnFit | None:
+            side_img: Image.Image | None = None, side_pts=None, front_img: Image.Image | None = None) -> OwnFit | None:
     """Lager OwnFit for basismodellen (None hvis den ikke ligger i en face-mappe med face.fpk)."""
     from fmdl import fpk_read
     import facecore
     s = s or OwnHeadSettings()
+    if front_img is not None and s.depth_3d > 0:
+        try:
+            import face3d
+            photo_lm = face3d.improve_depth(front_img, photo_lm, s.depth_3d)
+        except Exception as e:  # noqa: BLE001
+            print("3D-modellen feilet, bruker vanlig dybde:", e)
     pdir = facecore.template_player_dir(template_tex_path)
     if pdir is None or not (pdir / "#Win" / "face.fpk").exists():
         return None
