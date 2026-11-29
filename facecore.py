@@ -354,11 +354,22 @@ def augment_points(pts) -> np.ndarray:
     return np.vstack([p, np.array(extra)]) if extra else p
 
 
+MAX_TEX = 2048   # storre maler (4096) skaleres ned - fotoet har uansett ikke mer detalj
+
+
 def load_rgba(path: str) -> Image.Image:
     if str(path).lower().endswith(".ftex"):
         from ftex import ftex_to_image
-        return ftex_to_image(path)
-    return Image.open(path).convert("RGBA")
+        img = ftex_to_image(path)
+    else:
+        img = Image.open(path).convert("RGBA")
+    if max(img.size) > MAX_TEX:
+        f = MAX_TEX / max(img.size)
+        size = (max(4, int(img.width * f)), max(4, int(img.height * f)))
+        rgb = img.convert("RGB").resize(size, Image.LANCZOS)
+        a = img.getchannel("A").resize(size, Image.LANCZOS)
+        img = Image.merge("RGBA", (*rgb.split(), a))
+    return img
 
 
 def fill_holes(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -422,6 +433,9 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
     tw, th = template.size
     tmpl = np.asarray(template, dtype=np.float32) / 255.0
     t_rgb, t_a = tmpl[..., :3], tmpl[..., 3]
+    no_mask = float(t_a.min()) > 0.98   # malen har ingen har-maske i alfa (f.eks. DXT1)
+    if no_mask:
+        t_a = np.zeros_like(t_a)
     if s.remove_beard > 0:
         t_rgb, t_a = remove_beard(t_rgb, t_a, template_pts, s.remove_beard)
     ph = np.asarray(photo.convert("RGB"), dtype=np.float32) / 255.0
@@ -456,7 +470,7 @@ def build_face(photo: Image.Image, template: Image.Image, photo_pts, template_pt
     if s.edge_fix > 0:
         warped = edge_correction(warped, base, cover, mask / max(s.blend, 1e-3), amount=s.edge_fix)
     out = base * (1 - mask[..., None]) + warped * mask[..., None]
-    alpha = t_a if s.keep_template_alpha else np.ones_like(t_a)
+    alpha = t_a if (s.keep_template_alpha and not no_mask) else np.ones_like(t_a)
     rgba = np.dstack([out, alpha])
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA")
     return img, Image.fromarray((mask * 255).astype(np.uint8), "L")

@@ -28,7 +28,7 @@ from ftex import ftex_mip_image
 APP_DIR = Path(__file__).parent
 INDEX_PATH = APP_DIR / "templates_index.json"
 OWN_TEMPLATES = APP_DIR / "templates"
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 EYE_LIMIT = 1.8   # over dette: ujevne oyne i modellen
 
 

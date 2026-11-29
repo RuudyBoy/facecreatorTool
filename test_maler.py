@@ -59,7 +59,12 @@ def test_one(player: Path, photo, photo_dense, pts22, side_pts, tmp: Path) -> tu
     files = fc.export_player(face, str(tex_path), str(tmp), "999999", front_pts=pts22, side_pts=side_pts,
                              shape_settings=s, template_pts=tp_px,
                              photo_mask=np.asarray(mask, np.float32) / 255.0, field=fit.field, hide_beard=True)
+    from ftex import ftex_to_image
+    chk = ftex_to_image(str(tmp / "999999" / "sourceimages" / "#windx11" / "face_bsm_alp.ftex"))
+    diff = np.abs(np.asarray(chk, np.float32) - np.asarray(face, np.float32)).mean()
     shutil.rmtree(tmp / "999999", ignore_errors=True)
+    if diff > 12:
+        return "FEIL", f"ftex-fila ble feil (avvik {diff:.0f})"
     info = [f"{w}x{h}", f"hudmesh {shape.face_mesh(fit.fm)}", f"{len(fit.valid)} pkt",
             f"oyne {shape.eye_balance(fit.fm, tp1024):.1f}", f"{time.time() - t0:.1f}s"]
     if "advarsel" in files:

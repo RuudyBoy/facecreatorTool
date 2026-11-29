@@ -72,38 +72,53 @@ def _encode_mip(mip: bytes) -> bytes:
     return bytes(table + body)
 
 
+def _dxt_size(w, h, fmt=4):
+    bs = 8 if fmt == 2 else 16
+    return max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * bs
+
+
 def dds_to_ftex(dds_path, template_ftex_path, out_path):
-    """Lager ny .ftex fra .dds, med header kopiert fra template_ftex."""
+    """Lager ny .ftex (DXT5, alle mips i dds-fila) fra en DXT5-.dds.
+    Headeren kopieres fra template-.ftex, men format, storrelse og mip-tabell
+    skrives pa nytt - malen kan derfor ha et annet format (DXT1, BC7 ...) eller
+    en annen storrelse enn var tekstur."""
     tmpl = Path(template_ftex_path).read_bytes()
-    mips = _mips(tmpl)
-    payload = Path(dds_path).read_bytes()[DDS_HEADER:]
-    sizes = [m[1] for m in mips]
-    if len(payload) < sum(sizes):
-        raise ValueError("DDS-en har feil storrelse/format/mipmaps i forhold til template-.ftex. "
-                         "Bruk samme storrelse (f.eks. 1024x1024) og DXT5 med alle mipmaps.")
-    # del opp DDS-payload i mips (storst forst)
+    dds = Path(dds_path).read_bytes()
+    h, w = struct.unpack_from("<II", dds, 12)
+    n = max(1, struct.unpack_from("<I", dds, 28)[0])
+    if dds[84:88] != b"DXT5":
+        raise ValueError("Forventet DXT5-dds")
+    payload = dds[DDS_HEADER:]
     parts, p = [], 0
-    for s in sizes:
-        parts.append(payload[p:p + s])
-        p += s
+    mw, mh = w, h
+    for _ in range(n):
+        sz = _dxt_size(mw, mh)
+        parts.append(payload[p:p + sz])
+        p += sz
+        mw, mh = max(1, mw // 2), max(1, mh // 2)
+    if p > len(payload):
+        raise ValueError("DDS-fila er for kort")
     encoded = [_encode_mip(x) for x in parts]
-    header_end = 0x40 + 16 * len(mips)
-    head = bytearray(tmpl[:header_end])
-    # originalen lagrer minste mip forst i fila; vi gjor det samme
+    header_end = 0x40 + 16 * n
+    head = bytearray(header_end)
+    head[:0x40] = tmpl[:0x40]
+    struct.pack_into("<HHH", head, 8, 4, w, h)   # 4 = DXT5
+    head[0x10] = n
+    head[0x30:0x40] = bytes(16)                   # hash i noen maler - ikke gyldig for ny tekstur
     body = bytearray()
-    offsets = [0] * len(mips)
-    for i in reversed(range(len(mips))):
+    offsets = [0] * n
+    for i in reversed(range(n)):                  # minste mip forst i fila, som originalene
         offsets[i] = header_end + len(body)
         body += encoded[i]
-    for i, (off, dec, comp, idx, fx, ch) in enumerate(mips):
+    for i in range(n):
+        dec = len(parts[i])
         nch = max(1, (dec + CHUNK - 1) // CHUNK)
-        struct.pack_into("<IIIBBH", head, 0x40 + 16 * i, offsets[i], dec, len(encoded[i]), idx, fx, nch)
+        struct.pack_into("<IIIBBH", head, 0x40 + 16 * i, offsets[i], dec, len(encoded[i]), i, 0, nch)
     Path(out_path).write_bytes(bytes(head + body))
 
 
-
-
 FOURCC = {2: b"DXT1", 4: b"DXT5", 3: b"DXT3"}
+DXGI = {11: 98}   # 11 = BC7 (DXGI_FORMAT_BC7_UNORM)
 
 
 def ftex_info(path):
@@ -112,42 +127,42 @@ def ftex_info(path):
     return fmt, w, h, d[0x10]
 
 
-def ftex_to_image(path):
-    """Leser .ftex (DXT1/DXT5) som PIL-bilde (RGBA)."""
+def _decode(fmt, w, h, payload):
     import io
     from PIL import Image
-    fmt, w, h, mips = ftex_info(path)
-    if fmt not in FOURCC:
-        raise ValueError(f"Ukjent ftex-format {fmt}")
-    payload = ftex_to_dds_payload(path)
     hdr = bytearray(128)
     hdr[0:4] = b"DDS "
-    struct.pack_into("<IIIIIII", hdr, 4, 124, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000, h, w,
-                     len(payload), 0, mips)
+    struct.pack_into("<IIIIIII", hdr, 4, 124, 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000, h, w, len(payload), 0, 1)
     struct.pack_into("<II", hdr, 76, 32, 0x4)
-    hdr[84:88] = FOURCC[fmt]
-    struct.pack_into("<I", hdr, 108, 0x1000 | 0x400008)
-    return Image.open(io.BytesIO(bytes(hdr) + payload)).convert("RGBA")
+    struct.pack_into("<I", hdr, 108, 0x1000)
+    if fmt in FOURCC:
+        hdr[84:88] = FOURCC[fmt]
+        data = bytes(hdr) + payload
+    elif fmt in DXGI:
+        hdr[84:88] = b"DX10"
+        data = bytes(hdr) + struct.pack("<IIIII", DXGI[fmt], 3, 0, 1, 0) + payload
+    else:
+        raise ValueError(f"Ukjent ftex-format {fmt}")
+    return Image.open(io.BytesIO(data)).convert("RGBA")
+
+
+def ftex_to_image(path):
+    """Leser storste mip av en .ftex (DXT1/DXT5/BC7) som PIL-bilde (RGBA)."""
+    data = Path(path).read_bytes()
+    fmt, w, h = struct.unpack_from("<HHH", data, 8)
+    return _decode(fmt, w, h, read_mip_data(data, only=0)[0])
 
 
 def ftex_mip_image(path, level=2):
     """Leser bare ett mip-niva (f.eks. 256x256) - raskt for miniatyrbilder og skanning."""
-    import io
     from PIL import Image
     data = Path(path).read_bytes()
     fmt, w, h = struct.unpack_from("<HHH", data, 8)
-    if fmt not in FOURCC:
-        raise ValueError(f"Ukjent ftex-format {fmt}")
-    level = min(level, data[0x10] - 1)
-    mw, mh = max(1, w >> level), max(1, h >> level)
-    payload = read_mip_data(data, only=level)[level]
-    hdr = bytearray(128)
-    hdr[0:4] = b"DDS "
-    struct.pack_into("<IIIIIII", hdr, 4, 124, 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000, mh, mw, len(payload), 0, 1)
-    struct.pack_into("<II", hdr, 76, 32, 0x4)
-    hdr[84:88] = FOURCC[fmt]
-    struct.pack_into("<I", hdr, 108, 0x1000)
-    return Image.open(io.BytesIO(bytes(hdr) + payload)).convert("RGBA")
+    n = max(1, data[0x10])
+    lv = min(level, n - 1)
+    img = _decode(fmt, max(1, w >> lv), max(1, h >> lv), read_mip_data(data, only=lv)[lv])
+    want = (max(1, w >> level), max(1, h >> level))
+    return img if img.size == want else img.resize(want, Image.BILINEAR)
 
 
 if __name__ == "__main__":
