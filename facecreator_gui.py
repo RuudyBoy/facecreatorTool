@@ -709,7 +709,9 @@ class App:
 
     def pick_recommended_base(self):
         """Finner de anbefalte basismalene (108402, 170416, 107985, 170374) i livecpk/templates."""
-        roots = (self._config().get("template_roots") or list(self.DEFAULT_ROOTS)) + [str(templates.OWN_TEMPLATES)]
+        # app\templates forst: der ligger de urorte basisene (en 58764 i livecpk kan
+        # vaere et ansikt vi selv har laget, og skal ikke brukes som basis)
+        roots = [str(templates.OWN_TEMPLATES)] + (self._config().get("template_roots") or list(self.DEFAULT_ROOTS))
         self.root.config(cursor="watch"); self.root.update()
         try:
             found = ownhead.find_recommended_bases(roots)
