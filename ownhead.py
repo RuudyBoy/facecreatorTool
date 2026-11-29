@@ -48,6 +48,7 @@ class OwnHeadSettings:
     side_texture: bool = True    # hent kinn/orer fra profilbildet
     depth_scale: float = 1.0     # ekstra skala pa MediaPipe-dybden (1 = som malt)
     detail: float = 0.35         # 0 = bare ditt ansikt, 1 = behold mer av malens smadetaljer
+    clean_texture: bool = True   # glatt warp av fotoet i UV (ingen revner/bolger)
     max_mm: float = 30.0         # bare en sikkerhetsgrense mot helt feile punkter
 
 
@@ -408,6 +409,15 @@ class OwnFit(dense.Fit):
     # ---- tekstur ----
     def project_texture(self, photo: Image.Image, tex_size, template_pts=None, hairline_px=None):
         warped, cover = super().project_texture(photo, tex_size, template_pts, hairline_px)
+        if self.s.clean_texture:
+            try:
+                cw, cc = self._clean_front(photo, tex_size, hairline_px)
+                # den glatte warpen eier hele ansiktet; 3D-projeksjonen brukes bare utenfor
+                warped = cw * cc[..., None] + warped * (1 - cc[..., None])
+                cover = np.maximum(cc, cover * (1 - cc))
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
         if not (self.s.side_texture and self.profile is not None):
             return warped, cover
         try:
@@ -422,7 +432,7 @@ class OwnFit(dense.Fit):
             gain = warped[both].mean(0) / np.maximum(side[both].mean(0), 1e-3)
             side = np.clip(side * np.clip(gain, 0.6, 1.6), 0, 1)
         wf = cover
-        ws = scov * 0.6
+        ws = scov * 0.6 * (1 - np.clip(cover * 1.5, 0, 1))   # profilen bare der forfra ikke ser
         tot = wf + ws
         col = (warped * wf[..., None] + side * ws[..., None]) / np.maximum(tot, 1e-6)[..., None]
         has = tot > 1e-4
@@ -634,3 +644,128 @@ def report_text(report) -> str:
         b = f" (for: {before:.1f})" if before is not None and abs(before - v) > 0.05 else ""
         lines.append(f"{g}: {v:.1f} mm{b}  {mark}")
     return "Kontroll av tekstur mot hodeform (MediaPipe pa ferdig 3D-hode):\n" + "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Ren tekstur: glatt landemerke-warp direkte i UV-kartet
+def _tps_fit(src: np.ndarray, dst: np.ndarray, lam=1e-4):
+    """Thin plate spline src -> dst (2D). Returnerer funksjon for nye punkter."""
+    n = len(src)
+    d = np.linalg.norm(src[:, None] - src[None], axis=2)
+    K = np.where(d > 0, d * d * np.log(d + 1e-12), 0.0)
+    P = np.hstack([np.ones((n, 1)), src])
+    A = np.zeros((n + 3, n + 3))
+    A[:n, :n] = K + lam * np.eye(n)
+    A[:n, n:] = P
+    A[n:, :n] = P.T
+    b = np.zeros((n + 3, 2))
+    b[:n] = dst
+    sol = np.linalg.solve(A, b)
+    w, a = sol[:n], sol[n:]
+
+    def f(q, chunk=65536):
+        out = np.empty((len(q), 2))
+        for s in range(0, len(q), chunk):
+            qq = q[s:s + chunk]
+            r = np.linalg.norm(qq[:, None] - src[None], axis=2)
+            U = np.where(r > 0, r * r * np.log(r + 1e-12), 0.0)
+            out[s:s + chunk] = U @ w + a[0] + qq @ a[1:]
+        return out
+    return f
+
+
+def landmark_uvs(fm: Fmdl, pts3d: np.ndarray) -> np.ndarray:
+    """UV for 3D-punkter som ligger pa huden (naermeste punkt pa naermeste trekant)."""
+    P, UV, F, _ = shape.skin_geometry(fm)
+    cen = P[F].mean(1)
+    out = np.full((len(pts3d), 2), np.nan)
+    for k, p in enumerate(pts3d):
+        if np.isnan(p[0]):
+            continue
+        cand = np.argsort(((cen - p) ** 2).sum(1))[:12]
+        best, buv = 1e9, None
+        for f in cand:
+            a, b, c = P[F[f]]
+            v0, v1, v2 = b - a, c - a, p - a
+            d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
+            d20, d21 = v2 @ v0, v2 @ v1
+            den = d00 * d11 - d01 * d01
+            if abs(den) < 1e-20:
+                continue
+            v = (d11 * d20 - d01 * d21) / den
+            w = (d00 * d21 - d01 * d20) / den
+            u = 1 - v - w
+            bc = np.clip([u, v, w], 0, 1)
+            bc /= bc.sum()
+            q = bc @ P[F[f]]
+            dist = np.linalg.norm(q - p)
+            if dist < best:
+                best, buv = dist, bc @ UV[F[f]]
+        out[k] = buv
+    return out
+
+
+def balance_light(photo: Image.Image, photo_lm: np.ndarray, amount=0.8) -> Image.Image:
+    """Jevner ut lyset venstre/hoyre i ansiktet (speiler lavfrekvent lysstyrke om
+    ansiktets midtlinje) og demper harde skygger litt. Detaljene beholdes."""
+    a = np.asarray(photo.convert("RGB"), np.float32) / 255.0
+    H, W = a.shape[:2]
+    mid = photo_lm[MIDLINE_MP, :2]
+    cx = float(np.median(mid[:, 0]))
+    face_w = float(np.ptp(np.asarray(photo_lm)[list(dense.FACE_OVAL), 0]))
+    lum = a.mean(-1)
+    f = 400.0 / max(W, H)
+    small = Image.fromarray((np.clip(lum, 0, 1) * 255).astype(np.uint8)).resize((int(W * f), int(H * f)), Image.BILINEAR)
+    small = small.filter(ImageFilter.GaussianBlur(float(max(2.0, face_w * f * 0.08))))
+    lp = np.asarray(small.resize((W, H), Image.BILINEAR), np.float32) / 255.0 + 1e-3
+    xs = np.clip((2 * cx - np.arange(W)).astype(int), 0, W - 1)
+    lpm = lp[:, xs]
+    target = np.sqrt(lp * lpm)
+    gain = np.clip(target / lp, 0.75, 1.35) ** amount
+    out = np.clip(a * gain[..., None], 0, 1)
+    return Image.fromarray((out * 255 + 0.5).astype(np.uint8))
+
+
+def _clean_front(self, photo: Image.Image, tex_size, hairline_px=None):
+    """Fotoet forfra lagt i UV med en glatt warp gjennom 478 punkter:
+    ingen revner, bolger eller hull ved nese, oyne og munn."""
+    W, H = tex_size
+    if getattr(self, "L_uv", None) is None:
+        self.L_uv = landmark_uvs(self.fm, self.L)
+    ok = ~np.isnan(self.L_uv[:, 0])
+    ok &= np.array([i not in dense.IRIS for i in self.valid])
+    uv = self.L_uv[ok] * [W - 1, H - 1]
+    q = self.Q[ok, :2]
+    # slar sammen nesten like UV-punkter (TPS taler ikke duplikater)
+    uv, q = _dedupe(uv / W, q, 0.002)
+    uv *= W
+    f = _tps_fit(uv / W, q, lam=2e-5)
+    ph = balance_light(photo, self.photo_full)
+    region = self._face_region(photo.size, hairline_px)
+    # bare piksler som er hud (dekket av hudmeshen) i UV
+    P0, UVm, F, _ = shape.skin_geometry(self.fm)
+    _, _, cov = render3d.rasterize(UVm * [W - 1, H - 1], np.zeros(len(UVm)), F,
+                                   np.zeros((len(UVm), 1), np.float32), (W, H))
+    # warp bare et utsnitt rundt ansiktet (raskere)
+    lo = np.maximum(uv.min(0) - 0.12 * W, 0).astype(int)
+    hi = np.minimum(uv.max(0) + 0.12 * W, [W - 1, H - 1]).astype(int)
+    ys, xs = np.mgrid[lo[1]:hi[1] + 1, lo[0]:hi[0] + 1]
+    # TPS regnes i et grovt rutenett (hver 8. piksel) og interpoleres - glatt uansett, mye raskere
+    step = 8
+    gy = np.arange(lo[1], hi[1] + step, step)
+    gx = np.arange(lo[0], hi[0] + step, step)
+    GX, GY = np.meshgrid(gx, gy)
+    gq = f(np.column_stack([GX.ravel(), GY.ravel()]).astype(np.float64) / W).reshape(len(gy), len(gx), 2)
+    pq = render3d.sample(gq.astype(np.float32), ((xs - lo[0]) / step).ravel(), ((ys - lo[1]) / step).ravel())
+    pa = np.asarray(ph, np.float32) / 255.0
+    cols = render3d.sample(pa, pq[:, 0], pq[:, 1])
+    reg = render3d.sample(region[..., None], pq[:, 0], pq[:, 1])[:, 0]
+    out = np.zeros((H, W, 3), np.float32)
+    cover = np.zeros((H, W), np.float32)
+    out[ys.ravel(), xs.ravel()] = cols
+    cover[ys.ravel(), xs.ravel()] = reg
+    cover *= cov
+    return out, cover
+
+
+OwnFit._clean_front = _clean_front

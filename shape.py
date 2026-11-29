@@ -370,23 +370,42 @@ def apply_field(fm: Fmdl, field: RBF, rigid=frozenset()):
 
 
 def export_obj(fm: Fmdl, path, texture_name="face_bsm_alp.png", meshes=None):
-    """Enkel OBJ for forhandsvisning (Windows 3D Viewer / Blender, gratis)."""
+    """Enkel OBJ for forhandsvisning (Windows 3D Viewer / Blender, gratis).
+    Med glatte normaler (sveiset over sommene), sa hodet ikke ser kantete ut."""
     path = Path(path)
+    sel = [m for m in fm.meshes if (meshes is None or m.index in meshes) and m.vertex_count > 0]
+    Ps = [fm.positions(m) for m in sel]
+    Fs, o = [], 0
+    for m, p in zip(sel, Ps):
+        Fs.append(fm.faces(m) + o)
+        o += len(p)
+    P = np.vstack(Ps)
+    F = np.vstack(Fs) if Fs else np.zeros((0, 3), int)
+    key = np.round(P / 1e-5).astype(np.int64)
+    _, weld = np.unique(key, axis=0, return_inverse=True)
+    weld = weld.reshape(-1)
+    fn = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+    nw = np.zeros((weld.max() + 1, 3))
+    for k in range(3):
+        np.add.at(nw, weld[F[:, k]], fn)
+    N = nw[weld]
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
+    if ((P - P.mean(0)) * N).sum() < 0:
+        N = -N
     lines = [f"mtllib {path.stem}.mtl", "usemtl face"]
+    lines += [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in P]
+    lines += [f"vn {x:.4f} {y:.4f} {z:.4f}" for x, y, z in N]
     vo = 1
-    for m in fm.meshes:
-        if meshes is not None and m.index not in meshes:
-            continue
-        if m.vertex_count == 0:
-            continue
-        p, uv, f = fm.positions(m), fm.uvs(m), fm.faces(m)
-        lines += [f"v {x:.5f} {y:.5f} {z:.5f}" for x, y, z in p]
+    for m, p, f in zip(sel, Ps, Fs):
+        uv = fm.uvs(m)
         if uv is not None:
             lines += [f"vt {u:.5f} {1 - v:.5f}" for u, v in uv]
-        lines += [f"f {a + vo}/{a + vo} {b + vo}/{b + vo} {c + vo}/{c + vo}" for a, b, c in f]
+        else:
+            lines += ["vt 0 0"] * len(p)
+        lines += [f"f {a + 1}/{a + 1}/{a + 1} {b + 1}/{b + 1}/{b + 1} {c + 1}/{c + 1}/{c + 1}" for a, b, c in f]
         vo += len(p)
     path.write_text("\n".join(lines) + "\n")
-    path.with_suffix(".mtl").write_text(f"newmtl face\nmap_Kd {texture_name}\n")
+    path.with_suffix(".mtl").write_text(f"newmtl face\nKd 1 1 1\nmap_Kd {texture_name}\n")
 
 
 def load_template_pts(app_dir=None):

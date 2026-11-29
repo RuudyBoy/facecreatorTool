@@ -120,6 +120,12 @@ Nytt i v0.8.1:
 - **Automatisk kontroll:** Når teksturen er laget, ser programmet på det ferdige 3D-hodet med MediaPipe og måler hvor langt øyne, bryn, nese og munn i teksturen ligger fra formen. Deretter flytter det teksturen så de treffer. Resultatet vises i mm i 3D-vinduet og i `preview/kontroll.txt` (under 1,5 mm = OK).
 - Windows 3D Viewer (face.obj) viser ikke gjennomsiktighet. Håret som er malt på hodebunnen i basisen (alfakanalen) kan derfor se hvitt eller flekkete ut der, selv om hårmodellen dekker det i spillet.
 
+Nytt i v0.8.2 (ren tekstur):
+- Fotoet forfra legges rett inn i UV-kartet med en glatt warp gjennom alle 478 ansiktspunktene (thin plate spline). Det gir ingen revner, bølger eller hull ved nese, øyne og munn.
+- Lyset jevnes automatisk ut mellom venstre og høyre side av ansiktet.
+- Profilbildet brukes bare der fotoet forfra ikke ser (ører, tinninger og bak kinnene).
+- face.obj har glatte normaler, så hodet ikke ser kantete ut i 3D Viewer.
+
 Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).
