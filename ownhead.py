@@ -110,6 +110,20 @@ def _smooth(values: np.ndarray, F, weld, iterations: int) -> np.ndarray:
     return v[weld]
 
 
+def _mirror_average(P0: np.ndarray, D: np.ndarray, tol: float = 0.012) -> np.ndarray:
+    """Gjor hele hodeformen symmetrisk: flyttingen av hvert punkt blir snittet av
+    punktet og speilpunktet (x speilet). Gjelder ogsa orer, kinn og kjeve, som ellers
+    kan bli ulike nar fotoet er tatt litt skjevt eller lyset faller ulikt."""
+    mir = P0 * [-1, 1, 1]
+    dist, I = _knn(P0, mir, 4)
+    w = 1.0 / (dist + 1e-4)
+    Dm = (D[I] * w[..., None]).sum(1) / w.sum(1)[:, None] * [-1, 1, 1]   # forskyvning i speilpunktet
+    ok = dist[:, 0] < tol
+    out = D.copy()
+    out[ok] = 0.5 * (D[ok] + Dm[ok])
+    return out
+
+
 def _knn(src: np.ndarray, q: np.ndarray, k: int, chunk=2048):
     """(avstander, indekser) til k naermeste i src for hvert punkt i q (ren numpy)."""
     D = np.empty((len(q), k))
@@ -454,6 +468,8 @@ class OwnFit(dense.Fit):
                 break
         if s.detail < 1.0 and s.snap:
             D[:, 2] += self._snap(P0, F, ids, weld, D)
+        if s.symmetric:
+            D = _mirror_average(P0, D)
         self.field = SkinField(P0, D)
         self.L, self.Q = L, Q
         self.photo_full = photo_lm
