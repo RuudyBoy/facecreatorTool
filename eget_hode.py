@@ -114,12 +114,13 @@ def main(argv=None):
     ap.add_argument("--ekstra", nargs="*", default=[], help="flere bilder av personen (litt skjevt/fra flere vinkler)")
     ap.add_argument("--uten-skarphet", action="store_true", help="ikke gjor sma bilder skarpere med AI")
     ap.add_argument("--uten-3d", action="store_true", help="ikke bruk 3D-modellen (3DDFA) for dybden")
+    ap.add_argument("--uten-mica", action="store_true", help="bruk 3DDFA i stedet for MICA for hodeformen")
     ap.add_argument("--skallet", action="store_true", help="ingen frisyre, harbunnen males som hud med litt stubb")
     a = ap.parse_args(argv)
     s = ownhead.OwnHeadSettings(symmetric=not a.usymmetrisk, detail=a.detaljer, depth_scale=a.dybde,
                                   shape_amount=a.form, width_scale=a.bredde, length_scale=a.lengde,
                                   depth_3d=0.0 if a.uten_3d else 1.0,
-                                  enhance=not a.uten_skarphet)
+                                  enhance=not a.uten_skarphet, mica=not a.uten_mica)
     files, _, _ = run(a.forfra, a.profil, a.basis, a.id, a.ut, s, extra_paths=a.ekstra)
     if a.skallet:
         files.update(ownhead.make_bald(Path(a.ut) / a.id, a.id))

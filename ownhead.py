@@ -68,6 +68,7 @@ class OwnHeadSettings:
     nose_amount: float = 1.0     # nesa (fra profilbildet) - egen styrke
     outer_amount: float | None = None  # kjeve/kinn/panne; None = 1.5 x shape_amount (maks 1)
     depth_3d: float = 1.0        # dybde fra 3D-ansiktsmodellen (3DDFA_V2); 0 = bare MediaPipe
+    mica: bool = True            # personlig hodeform fra MICA (FLAME) i stedet for 3DDFA, hvis vektene finnes
     enhance: bool = True         # sma/uskarpe bilder gjores skarpere med AI (Real-ESRGAN) for teksturen
     photo_hairline: bool = True  # harfestet fra fotoet males pa huden (lokker i panna tas ikke med)
     width_follow: float | None = 0.9  # hvor mye bredden pa kinn/kjeve folger bildet (None = som formen)
@@ -771,7 +772,7 @@ def prepare(template_tex_path, template_img: Image.Image, photo_lm, s: OwnHeadSe
         try:
             import face3d
             photo_lm = face3d.improve_depth(front_img, photo_lm, s.depth_3d, width=0.6 * s.depth_3d,
-                                            log=log, extra_photos=extra_imgs)
+                                            log=log, extra_photos=extra_imgs, use_mica=s.mica)
         except Exception as e:  # noqa: BLE001
             print("3D-modellen feilet, bruker vanlig dybde:", e)
     pdir = facecore.template_player_dir(template_tex_path)

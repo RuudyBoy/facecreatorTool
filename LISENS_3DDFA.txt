@@ -8,3 +8,9 @@ konvertert til numpy (float16) slik at det kjores uten torch/onnx.
 
 upscale_x4v3.npz = realesr-general-x4v3 (Real-ESRGAN, BSD-3-lisens, Xintao Wang m.fl.), konvertert til numpy.
 hairseg.py laster ned MediaPipe selfie_multiclass_256x256 (Apache 2.0) forste gang.
+
+mica.py bruker MICA (https://github.com/Zielon/MICA, Zielon, Giebenhain, Nießner 2022,
+Max-Planck-Institut for intelligente systemer) og FLAME 2020 (https://flame.is.tue.mpg.de).
+Begge er bare til ikke-kommersiell bruk og krever egen (gratis) FLAME-konto. Derfor ligger
+vektene (mica_np.npz = mica.tar konvertert til numpy, int8) IKKE i repoet, men leveres separat
+til den som har registrert seg. Uten fila bruker programmet 3DDFA som for.
