@@ -205,13 +205,3 @@ Kjente begrensninger i første versjon:
 ### v1.4.1
 - Frisyreforslag: «Anbefalt» vises bare når frisyren ligner minst 45 %. Ligner ingen godt nok
   (f.eks. skallet person), står det en beskjed i stedet, og du velger selv eller bruker Skallet.
-
-### v1.5 – MICA: personlig hodeform
-- Hodeformen (dybde, kjeve, nese, hake) kommer nå fra MICA. MICA bruker et ansiktsgjenkjenningsnett
-  som kjenner igjen *hvem* personen er, så formen blir mer personlig enn før (3DDFA havnet nesten
-  alltid nær et gjennomsnittsansikt). Munn og øyne er fortsatt låst.
-- Fila `mica_np.npz` (ca. 60 MB) må ligge i samme mappe som programmet. Pakk ut `mica_vekter.zip` dit.
-  Mangler den, brukes 3DDFA som før. Ingen PyTorch trengs: alt kjører i numpy (ca. 3 s ekstra per bilde).
-- Flere bilder (+ Flere bilder) brukes også av MICA: identiteten snittes over alle bildene og speilbildene.
-- Kommandolinje: `--uten-mica` bruker 3DDFA i stedet.
-- MICA og FLAME er bare til ikke-kommersiell bruk (se LISENS_3DDFA.txt).

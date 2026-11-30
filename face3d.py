@@ -261,7 +261,7 @@ def combine_shapes(res: dict, extra_photos, log=None, max_yaw: float = 55.0) -> 
 
 
 def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0.6, log=None,
-                  extra_photos=None, use_mica: bool = True) -> np.ndarray:
+                  extra_photos=None) -> np.ndarray:
     """3D-modellen (3DDFA) forbedrer MediaPipe-punktene:
     - dybden (z) byttes med 3DDFA-dybden (glir tilbake til MediaPipe ved orene)
     - bredde/omriss (x, y) av kinn, kjeve og hake trekkes mot 3D-modellens form uten
@@ -269,10 +269,6 @@ def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0
     mesh = np.asarray(mesh, float).copy()
     if not available() or (amount <= 0 and width <= 0):
         return mesh
-    mz = _mica_depth(photo, mesh, extra_photos, log) if use_mica else None
-    if mz is not None:
-        z, ok, xy0 = mz
-        return _apply_depth(mesh, z, ok, xy0, amount, width, ok_xy=np.ones(len(mesh), bool))
     res = fit(photo, mesh[:, :2])
     # speilvendt fotoforfra er et "gratis" ekstra bilde: 3D-modellens form fra ett bilde
     # varierer mye (speilet bilde gir 40-70 % annen form), snittet er mye stabilere
@@ -283,37 +279,6 @@ def improve_depth(photo, mesh: np.ndarray, amount: float = 1.0, width: float = 0
         if log:
             log("3D-modellen fant ikke ansiktet - bruker vanlig form.")
         return mesh
-    return _apply_depth(mesh, z, ok, xy0, amount, width)
-
-
-def _mica_depth(photo, mesh, extra_photos, log):
-    """MICA (personlig hodeform fra ansiktsgjenkjenning): dybde og omriss. None hvis ikke tilgjengelig."""
-    try:
-        import mica
-        if not mica.available():
-            return None
-        import autopoints
-        items = [(photo, mesh)]
-        for img in extra_photos or []:
-            lm = autopoints.dense_front(img)
-            if lm is not None:
-                items.append((img, lm))
-        code, V = mica.shape_from_photos(items, log)
-        pose = mica.fit_pose(V, mesh)
-        z, ok, _ = mica.depth_at(V, pose, mesh[:, :2])
-        if ok.sum() < 100:
-            return None
-        # omriss: hvor hvert MediaPipe-punkt ligger pa MICA-hodet (samme sted i ansiktet)
-        xy0 = mica.project(V, pose)[mica.mp_index(), :2]
-        return z, ok, xy0
-    except Exception as e:  # noqa: BLE001 - MICA er et tillegg; ellers brukes 3DDFA
-        if log:
-            log(f"MICA feilet ({e}) - bruker 3DDFA.")
-        return None
-
-
-def _apply_depth(mesh, z, ok, xy0, amount, width, ok_xy=None):
-    mesh = mesh.copy()
     P = mesh[:, :2]
     c = mesh[[33, 263, 1, 152], :2].mean(0)
     half = max(np.ptp(mesh[:, 0]) / 2, 1.0)
@@ -327,11 +292,10 @@ def _apply_depth(mesh, z, ok, xy0, amount, width, ok_xy=None):
     mesh[:, 2] += amount * d * edge
     # --- bredde / omriss ---
     if width > 0:
-        okx = ok if ok_xy is None else ok_xy
         dxy = np.zeros((len(mesh), 2))
-        dxy[okx] = xy0[okx] - P[okx]
-        dxy = _fill(dxy, okx, P)
-        dxy -= np.median(dxy[[i for i in STABLE_MP if okx[i]] or [1]], 0)
+        dxy[ok] = xy0[ok] - P[ok]
+        dxy = _fill(dxy, ok, P)
+        dxy -= np.median(dxy[[i for i in STABLE_MP if ok[i]] or [1]], 0)
         # bare utover i ansiktet (kinn, kjeve, hake), ikke oyne/nese/munn
         ry = (mesh[:, 1] - c[1]) / half
         outer = np.maximum(_smooth01((rx - 0.35) / 0.35), _smooth01((ry - 0.55) / 0.3))
