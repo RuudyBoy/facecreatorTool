@@ -201,3 +201,7 @@ Kjente begrensninger i første versjon:
 - Hodets dybde bak ansiktet (avstand nese–øre) og ørene beholdes fra basisen.
 - Øyelokk-/munnbeina i face_diff.bin følges ikke ennå (kan påvirke blunking).
 - Normalkart (face_nrm) kommer fortsatt fra basisen.
+
+### v1.4.1
+- Frisyreforslag: «Anbefalt» vises bare når frisyren ligner minst 45 %. Ligner ingen godt nok
+  (f.eks. skallet person), står det en beskjed i stedet, og du velger selv eller bruker Skallet.

@@ -153,6 +153,9 @@ def load_catalog() -> dict | None:
     return {"names": list(z["names"]), "paths": list(z["paths"]), "sils": z["sils"].astype(np.float32)}
 
 
+MIN_SCORE = 0.45   # under dette ligner ingen frisyre godt nok til a anbefales
+
+
 def best_hair(fit, photo, cat=None, top=5, extra_photos=None):
     """[(likhet 0-1, navn, mappe)] - de beste frisyrene for fotoet."""
     import hairseg

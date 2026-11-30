@@ -807,8 +807,12 @@ class App:
                 print("Frisyreforslag feilet:", e)
             finally:
                 self.root.config(cursor="")
+            if best and best[0][0] < hairlib.MIN_SCORE:
+                ttk.Label(win, text="Ingen frisyre i katalogen ligner godt nok. Velg selv, eller bruk basisens/skallet.",
+                          foreground="#a05000").pack(anchor="w", padx=8)
             for k, (sc, name, path) in enumerate(best):
-                label = f"{'Anbefalt: ' if k == 0 else ''}{name}   ({sc * 100:.0f} % lik)"
+                good = k == 0 and sc >= hairlib.MIN_SCORE
+                label = f"{'Anbefalt: ' if good else ''}{name}   ({sc * 100:.0f} % lik)"
                 ttk.Button(win, text=label, command=lambda p=path: choose_path(p)).pack(fill=tk.X, padx=8, pady=2)
         ttk.Label(win, text="Testede basisfrisyrer:", font=("Arial", 10, "bold")).pack(anchor="w", padx=8, pady=(8, 2))
         for pid, name in ownhead.HAIR_LIBRARY.items():
