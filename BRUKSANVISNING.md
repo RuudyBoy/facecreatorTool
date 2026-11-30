@@ -194,6 +194,7 @@ Nytt i v1.0 (3D-modell):
 - **Frisyrekatalog (v1.3):** «Frisyre...» → «Bygg / oppdater frisyrekatalog» leser frisyrene i alle face-mappene dine (livecpk og app\templates). Etterpå viser «Frisyre...» de 8 frisyrene som ligner mest på håret i fotoet, med «Anbefalt» øverst. En gratis AI fra Google (MediaPipe) finner håret i bildet (modellen, ca. 16 MB, lastes ned første gang).
 - **Hårfeste fra bildet (v1.3):** Hårfestet males på huden slik det er i bildet, og hodebunnen får hårfargen fra bildet. Det blir symmetrisk, og tynne lokker i panna tas ikke med.
 - **Skarpere små bilder (v1.3):** Er ansiktet lite i bildet (under ca. 700 piksler bredt), gjøres det skarpere og større med AI (Real-ESRGAN, gratis) før teksturen lages. Tar ca. 15-30 sekunder. Kan slås av med haken «Små bilder: skarpere med AI».
+- **Symmetrisk hode (v1.4):** Hele hodeformen speiles til slutt, så ører, kinn og kjeve blir like på begge sider (haken «Symmetri»).
 - Lisens: vektene er gratis til privat bruk, ikke til salg (se LISENS_3DDFA.txt).
 
 Kjente begrensninger i første versjon:
